@@ -37,6 +37,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { renderAbiFile } from './abi-file-format.mjs';
+
 // Local `<Name>ABI` binding → meta subpath module (each exports `abi`).
 const ABIS: Record<string, string> = {
   RootChainManager: '@polygonlabs/meta/abi/mainnet/v1/pos/RootChainManager',
@@ -72,10 +74,6 @@ const PLASMA_ABIS: Record<string, string> = {
 const abiDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'abi');
 const plasmaAbiDir = join(abiDir, 'plasma');
 
-const header = (specifier: string): string =>
-  `// GENERATED FROM \`${specifier}\` — DO NOT EDIT.\n` +
-  `// Regenerate with \`pnpm run codegen\`. See scripts/generate-abis.ts.\n\n`;
-
 const loadAbi = async (specifier: string): Promise<readonly unknown[]> => {
   const mod = (await import(specifier)) as { abi: readonly unknown[] };
   return mod.abi;
@@ -86,8 +84,10 @@ mkdirSync(plasmaAbiDir, { recursive: true });
 const indexLines: string[] = [];
 
 for (const [name, specifier] of Object.entries(ABIS)) {
-  const body = `${header(specifier)}export const ${name}ABI = ${JSON.stringify(await loadAbi(specifier), null, 2)} as const;\n`;
-  writeFileSync(join(abiDir, `${name}.ts`), body);
+  writeFileSync(
+    join(abiDir, `${name}.ts`),
+    renderAbiFile({ specifier, name, abi: await loadAbi(specifier) })
+  );
   indexLines.push(`export { ${name}ABI } from './${name}.js';`);
 }
 
@@ -103,8 +103,10 @@ const plasmaIndexLines: string[] = [];
 
 for (const [file, specifier] of Object.entries(PLASMA_ABIS)) {
   const binding = `Plasma${file}ABI`;
-  const body = `${header(specifier)}export const ${binding} = ${JSON.stringify(await loadAbi(specifier), null, 2)} as const;\n`;
-  writeFileSync(join(plasmaAbiDir, `${file}.ts`), body);
+  writeFileSync(
+    join(plasmaAbiDir, `${file}.ts`),
+    renderAbiFile({ specifier, name: `Plasma${file}`, abi: await loadAbi(specifier) })
+  );
   plasmaIndexLines.push(`export { ${binding} } from './${file}.js';`);
 }
 
