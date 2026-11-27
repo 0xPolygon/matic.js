@@ -87,6 +87,8 @@ const HELP = [
   'GITHUB_STEP_SUMMARY from the environment.',
   `META_SYNC_OPEN_WHEN (open_when) is ${OPEN_WHEN_VALUES.join(' or ')}, default relevant: with relevant, a`,
   'bump that touches nothing the SDK depends on is summarised but opens no pull request.',
+  'Without --out the output goes to a new private directory under the system temp dir; the',
+  'path is printed when the run finishes.',
   'Mutates the working tree it runs in; run it in a throwaway worktree.',
   '',
   'Only these paths may change, anything else fails the run:',
@@ -475,6 +477,14 @@ const assertOutDirUsable = ({ out, repoRoot }) => {
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`--out ${out} is not empty`);
 };
 
+// The default is a fresh private directory rather than a fixed name under the
+// temp dir: on a shared machine anyone could pre-create a fixed path (an empty
+// directory passes the not-empty check) or plant a symlink there, and this
+// script would then write its output where they choose. mkdtemp creates the
+// directory itself, mode 0700, and fails if the name already exists.
+export const resolveOutDir = ({ out }) =>
+  out === undefined ? mkdtempSync(join(tmpdir(), 'meta-sync-out-')) : resolve(out);
+
 const computeReport = async ({ repoRoot, snapshotDir, from, to, abiChanged }) => {
   // Loaded here, not at module top, so --help and the failure paths before
   // any install do not depend on the package being installed.
@@ -526,7 +536,7 @@ const main = async () => {
   const requested = (args.target ?? process.env.META_SYNC_TARGET ?? '').trim();
   const dryRun = isTrue(process.env.META_SYNC_DRY_RUN ?? '');
   const openWhen = parseOpenWhen({ value: process.env.META_SYNC_OPEN_WHEN });
-  const out = resolve(args.out ?? join(tmpdir(), 'meta-sync-out'));
+  const out = resolveOutDir({ out: args.out });
   assertOutDirUsable({ out, repoRoot });
 
   const installed = readInstalledVersion({

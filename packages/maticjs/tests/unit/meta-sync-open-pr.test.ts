@@ -3,6 +3,7 @@
  * held. Only GitHub's API objects are mocked; the script, the content checks
  * and the file reads are the real ones, working on a temp directory.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -183,6 +184,20 @@ describe('open-pr.cjs refusals', () => {
       .property('message')
       .match(/not a regular file/);
   });
+
+  it(
+    'refuses an artifact file that is a FIFO without waiting for a writer',
+    { timeout: 5000 },
+    async () => {
+      const out = stage();
+      rmSync(join(out, 'files', CHANGESET));
+      expect(spawnSync('mkfifo', [join(out, 'files', CHANGESET)]).status).to.equal(0);
+      const err = await failure(mocks().run());
+      expect(err)
+        .property('message')
+        .match(/not a regular file/);
+    }
+  );
 
   it('refuses an artifact file that is not valid UTF-8, writing nothing', async () => {
     stage({ files: { ...artifactFiles, [CHANGESET]: Buffer.from([0xff, 0xfe, 0x2d]) } });

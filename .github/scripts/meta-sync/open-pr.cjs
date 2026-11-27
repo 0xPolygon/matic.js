@@ -24,7 +24,7 @@
  * META_SYNC_APP_SLUG (the App's slug, to recognise its own commits).
  */
 const { createHash } = require('node:crypto');
-const { lstatSync, readFileSync } = require('node:fs');
+const { closeSync, constants, fstatSync, openSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -40,11 +40,26 @@ const ALLOWLIST = [
 
 const BRANCHES = new Set(['automation/meta-sync', 'automation/meta-sync-dryrun']);
 
-// A symlink in the artifact would make readFileSync follow it to a file on
-// the runner, so only regular files are read.
+// A symlink in the artifact would make a read follow it to a file on the
+// runner, so only regular files are read. The check and the read use one
+// open file descriptor: checking the path and then reading it again would
+// let the path be swapped for a symlink in between. O_NOFOLLOW makes the open
+// itself refuse a symlink, and O_NONBLOCK keeps the open of a FIFO from
+// waiting for a writer that never comes (it has no effect on regular files).
 const readRegular = (path) => {
-  if (!lstatSync(path).isFile()) throw new Error(`${path} is not a regular file`);
-  return readFileSync(path);
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    if (err.code === 'ELOOP') throw new Error(`${path} is not a regular file`);
+    throw err;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a regular file`);
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 };
 
 const readBaseText = (path) => {
