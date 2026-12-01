@@ -38,6 +38,8 @@ const attestations = readFileSync(
 );
 const BASE = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
+// The commit GitHub reports for the one the script asks it to build.
+const NEW = 'd'.repeat(40);
 const BRANCH = 'automation/meta-sync';
 const CHANGESET = '.changeset/meta-sync-1-2-1.md';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
@@ -123,6 +125,15 @@ const failure = (run: Promise<void>) =>
 // Set per test: makes GitHub reject the guarded ref update.
 let casFails = false;
 
+// What a test needs from the variables of the two ref-writing mutations.
+interface MutationVariables {
+  input: {
+    branch?: { branchName: string };
+    expectedHeadOid?: string;
+    refUpdates?: { name: string; beforeOid: string; afterOid: string }[];
+  };
+}
+
 // The registry lookup is the one network call besides GitHub's; the stub
 // serves the real attestation unless a test swaps the response.
 const lookups: string[] = [];
@@ -138,7 +149,8 @@ const mocks = ({ branchExists = true }: { branchExists?: boolean } = {}) => {
             throw Object.assign(new Error('Not Found'), { status: 404 });
           return { data: { object: { sha: ref === 'heads/master' ? BASE : HEAD } } };
         }),
-        createRef: vi.fn()
+        createRef: vi.fn<(params: { ref: string; sha: string }) => Promise<void>>(),
+        deleteRef: vi.fn<(params: { ref: string }) => Promise<void>>()
       },
       repos: {
         get: vi.fn(async () => ({ data: { node_id: 'R_node' } })),
@@ -162,10 +174,12 @@ const mocks = ({ branchExists = true }: { branchExists?: boolean } = {}) => {
       issues: { addLabels: vi.fn() }
     },
     paginate: vi.fn(async () => []),
-    graphql: vi.fn<(query: string, variables: unknown) => Promise<object>>(async (query) => {
-      if (query.includes('updateRefs') && casFails) throw new Error('beforeOid mismatch');
-      return {};
-    })
+    graphql: vi.fn<(query: string, variables: MutationVariables) => Promise<object>>(
+      async (query) => {
+        if (query.includes('updateRefs') && casFails) throw new Error('beforeOid mismatch');
+        return { createCommitOnBranch: { commit: { oid: NEW } } };
+      }
+    )
   };
   const core = { setFailed: vi.fn(), info: vi.fn(), warning: vi.fn() };
   const context = {
@@ -175,6 +189,39 @@ const mocks = ({ branchExists = true }: { branchExists?: boolean } = {}) => {
   };
   return { github, core, run: () => openPr({ github, context, core }) };
 };
+
+interface RefWrite {
+  op: 'create' | 'update' | 'delete' | 'commit';
+  name: string;
+  to?: string;
+  before?: string;
+}
+// Every ref the script writes or asks GitHub to write, whichever API it uses.
+const refWrites = ({ github }: { github: ReturnType<typeof mocks>['github'] }) => {
+  const writes: RefWrite[] = [];
+  for (const [{ ref, sha }] of github.rest.git.createRef.mock.calls)
+    writes.push({ op: 'create', name: ref, to: sha });
+  for (const [{ ref }] of github.rest.git.deleteRef.mock.calls)
+    writes.push({ op: 'delete', name: `refs/${ref}` });
+  for (const [, { input }] of github.graphql.mock.calls) {
+    for (const update of input.refUpdates ?? [])
+      writes.push({
+        op: 'update',
+        name: update.name,
+        to: update.afterOid,
+        before: update.beforeOid
+      });
+    if (input.branch)
+      writes.push({
+        op: 'commit',
+        name: `refs/heads/${input.branch.branchName}`,
+        before: input.expectedHeadOid
+      });
+  }
+  return writes;
+};
+const stagingOf = (writes: RefWrite[]) =>
+  writes.filter((w) => w.op === 'create' && w.name.startsWith(`refs/heads/${BRANCH}-staging-`));
 
 beforeAll(() => {
   // The checks read base files relative to the working directory, as the
@@ -337,6 +384,7 @@ describe('open-pr.cjs checking the release provenance', () => {
   const writes = ({ github }: { github: ReturnType<typeof mocks>['github'] }) => [
     github.graphql,
     github.rest.git.createRef,
+    github.rest.git.deleteRef,
     github.rest.pulls.create,
     github.rest.pulls.update,
     github.rest.issues.addLabels
@@ -420,12 +468,12 @@ describe('open-pr.cjs moving an existing branch', () => {
     stage();
     const { github, run } = mocks();
     await run();
-    const [query, variables] = github.graphql.mock.calls[0] ?? [];
+    const [query, variables] = github.graphql.mock.calls[1] ?? [];
     expect(query).match(/updateRefs/);
     expect(variables).deep.equal({
       input: {
         repositoryId: 'R_node',
-        refUpdates: [{ name: `refs/heads/${BRANCH}`, beforeOid: HEAD, afterOid: BASE, force: true }]
+        refUpdates: [{ name: `refs/heads/${BRANCH}`, beforeOid: HEAD, afterOid: NEW, force: true }]
       }
     });
   });
@@ -454,8 +502,85 @@ describe('open-pr.cjs moving an existing branch', () => {
     const { github, core, run } = mocks();
     await run();
     expect(core.setFailed.mock.calls).to.have.length(1);
-    expect(core.setFailed.mock.calls[0]?.[0]).match(/wrote nothing/);
+    expect(core.setFailed.mock.calls[0]?.[0]).match(/left branch .* as it was/);
+    // The commit and the refused guarded update, nothing else.
+    expect(github.graphql.mock.calls).to.have.length(2);
+    expect(refWrites({ github }).filter((w) => w.name === `refs/heads/${BRANCH}`)).to.deep.equal([
+      { op: 'update', name: `refs/heads/${BRANCH}`, before: HEAD, to: NEW }
+    ]);
+    expect(github.rest.git.createRef.mock.calls).to.have.length(1);
+    expect(github.rest.pulls.create.mock.calls).to.have.length(0);
+    expect(github.rest.pulls.update.mock.calls).to.have.length(0);
+    expect(github.rest.issues.addLabels.mock.calls).to.have.length(0);
+  });
+});
+
+// A pull request whose head is reachable from the default branch counts as
+// merged and closes, so the bot branch must go from where it is to a commit
+// built on the base without ever resting on the base or an ancestor of it.
+describe('open-pr.cjs never parks the branch on the base', () => {
+  it.each([true, false])(
+    'writes the branch once, to the new commit (branch exists: %s)',
+    async (branchExists) => {
+      stage();
+      const { github, run } = mocks({ branchExists });
+      await run();
+      const writes = refWrites({ github });
+      const bot = writes.filter((w) => w.name === `refs/heads/${BRANCH}`);
+      expect(bot).to.deep.equal([
+        branchExists
+          ? { op: 'update', name: `refs/heads/${BRANCH}`, before: HEAD, to: NEW }
+          : { op: 'create', name: `refs/heads/${BRANCH}`, to: NEW }
+      ]);
+      expect(bot.filter((w) => w.to === BASE)).to.have.length(0);
+      // The commit is built on the base, on a branch that is not the bot's.
+      const [staging] = stagingOf(writes);
+      expect(staging).property('to').equal(BASE);
+      expect(writes.filter((w) => w.op === 'commit')).to.deep.equal([
+        { op: 'commit', name: staging?.name, before: BASE }
+      ]);
+    }
+  );
+
+  it('creates no branch and still deletes the temporary one when GitHub returns no commit id', async () => {
+    stage();
+    const { github, run } = mocks();
+    github.graphql.mockResolvedValueOnce({});
+    expect(await failure(run()))
+      .property('message')
+      .match(/no commit id/);
+    const writes = refWrites({ github });
+    const [staging] = stagingOf(writes);
+    expect(writes.filter((w) => w.name === `refs/heads/${BRANCH}`)).to.have.length(0);
+    expect(writes.filter((w) => w.op === 'delete')).to.deep.equal([
+      { op: 'delete', name: staging?.name }
+    ]);
     expect(github.graphql.mock.calls).to.have.length(1);
     expect(github.rest.pulls.create.mock.calls).to.have.length(0);
   });
+
+  it.each(['it is made', 'the guarded update is refused', 'the commit is refused'])(
+    'deletes the temporary branch when %s',
+    async (when) => {
+      stage();
+      casFails = when === 'the guarded update is refused';
+      const { github, run } = mocks();
+      if (when === 'the commit is refused') {
+        github.graphql.mockRejectedValueOnce(new Error('expectedHeadOid mismatch'));
+        expect(await failure(run()))
+          .property('message')
+          .match(/expectedHeadOid/);
+      } else {
+        await run();
+      }
+      const writes = refWrites({ github });
+      const [staging] = stagingOf(writes);
+      expect(writes.filter((w) => w.op === 'delete')).to.deep.equal([
+        { op: 'delete', name: staging?.name }
+      ]);
+      expect(writes.filter((w) => w.name === `refs/heads/${BRANCH}`)).to.have.length(
+        when === 'the commit is refused' ? 0 : 1
+      );
+    }
+  );
 });

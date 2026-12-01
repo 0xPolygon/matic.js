@@ -20,14 +20,15 @@
  * all: it is rendered here from the validated files and the base checkout
  * (see render.mjs), so no prose from the artifact reaches GitHub.
  *
- * It never merges, approves, marks ready, deletes a branch or comments. A
+ * It never merges, approves, marks ready or comments, and the only branch it
+ * deletes is the temporary one it made to build a commit (see buildCommit). A
  * branch a person has touched, or a pull request a person closed, is left
  * alone: those are human decisions.
  *
  * Environment: META_SYNC_OUT (directory from prepare.mjs) and
  * META_SYNC_APP_SLUG (the App's slug, to recognise its own commits).
  */
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { closeSync, constants, fstatSync, openSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -172,28 +173,48 @@ module.exports = async ({ github, context, core }) => {
     await core.summary.addRaw(`${message}\n`, true).write();
   };
 
-  const commit = async () => {
-    await github.graphql(
-      `mutation ($input: CreateCommitOnBranchInput!) {
-        createCommitOnBranch(input: $input) { commit { oid } }
-      }`,
-      {
-        input: {
-          branch: { repositoryNameWithOwner: `${owner}/${repo}`, branchName: branch },
-          // Fails the commit if the branch is anywhere but the base, so a
-          // race with another run cannot interleave history.
-          expectedHeadOid: baseSha,
-          message: { headline: title },
-          fileChanges: {
-            additions: files.map(({ path, buffer }) => ({
-              path,
-              contents: buffer.toString('base64')
-            })),
-            deletions: deleted.map((path) => ({ path }))
+  // Returns a signed commit with the base as its parent that no bot branch
+  // points at yet. createCommitOnBranch can only write to a branch, so the
+  // commit is built on a temporary one that has no pull request, and the bot
+  // branch is moved to it afterwards in a single step. Moving the bot branch
+  // to the base first and committing second would leave the pull request's
+  // head, for a moment, reachable from the default branch, which GitHub
+  // treats as merged: the pull request closes and later runs leave it alone.
+  const buildCommit = async () => {
+    const staging = `${branch}-staging-${randomBytes(4).toString('hex')}`;
+    await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${staging}`, sha: baseSha });
+    try {
+      const result = await github.graphql(
+        `mutation ($input: CreateCommitOnBranchInput!) {
+          createCommitOnBranch(input: $input) { commit { oid } }
+        }`,
+        {
+          input: {
+            branch: { repositoryNameWithOwner: `${owner}/${repo}`, branchName: staging },
+            // Fails the commit if the staging branch is anywhere but the
+            // base, so a race with another run cannot interleave history.
+            expectedHeadOid: baseSha,
+            message: { headline: title },
+            fileChanges: {
+              additions: files.map(({ path, buffer }) => ({
+                path,
+                contents: buffer.toString('base64')
+              })),
+              deletions: deleted.map((path) => ({ path }))
+            }
           }
         }
+      );
+      const oid = result?.createCommitOnBranch?.commit?.oid;
+      if (!/^[0-9a-f]{40}$/.test(oid ?? '')) throw new Error('GitHub returned no commit id');
+      return oid;
+    } finally {
+      try {
+        await github.rest.git.deleteRef({ owner, repo, ref: `heads/${staging}` });
+      } catch (err) {
+        core.warning(`Could not delete the temporary branch ${staging}: ${err.message}`);
       }
-    );
+    }
   };
 
   const addLabels = async (number) => {
@@ -224,8 +245,8 @@ module.exports = async ({ github, context, core }) => {
   }
 
   if (!head) {
-    await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: baseSha });
-    await commit();
+    const oid = await buildCommit();
+    await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: oid });
     await openPullRequest();
     return;
   }
@@ -280,8 +301,11 @@ module.exports = async ({ github, context, core }) => {
     // The bot-only comparison above was made against `head`. A force update
     // that ignored where the branch is now would discard a commit a person
     // pushed after it, so the move is refused unless the branch still points
-    // at the commit that was read and checked.
+    // at the commit that was read and checked. The branch is written once,
+    // straight to the new commit: it never points at the base or an ancestor
+    // of it.
     const { data: repository } = await github.rest.repos.get({ owner, repo });
+    const oid = await buildCommit();
     try {
       await github.graphql(
         `mutation ($input: UpdateRefsInput!) {
@@ -294,7 +318,7 @@ module.exports = async ({ github, context, core }) => {
               {
                 name: `refs/heads/${branch}`,
                 beforeOid: head.object.sha,
-                afterOid: baseSha,
+                afterOid: oid,
                 force: true
               }
             ]
@@ -303,11 +327,10 @@ module.exports = async ({ github, context, core }) => {
       );
     } catch (err) {
       core.setFailed(
-        `Meta sync wrote nothing: branch ${branch} no longer points at the commit that was checked (${err.message}). Start a new run.`
+        `Meta sync left branch ${branch} as it was: it no longer points at the commit that was checked (${err.message}). Start a new run.`
       );
       return;
     }
-    await commit();
   }
   if (!open) {
     await openPullRequest();

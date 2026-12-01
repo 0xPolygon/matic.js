@@ -173,15 +173,26 @@ and `ERC20Predicate` exist in both bridges.
 "Bot-only" means the branch is at most one commit ahead of `master` and every
 commit is authored by the App.
 
-| Branch and pull request                                       | Action                                                                                                                                                       |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| No branch                                                     | Create it at the base commit, commit, open a draft pull request, add labels.                                                                                 |
-| Bot-only, and it already holds exactly this update            | Nothing.                                                                                                                                                     |
-| Bot-only, anything differs (newer release, or `master` moved) | Move the branch to the new base, commit again, update the title and body. The move fails, writing nothing, if the branch was pushed to since it was checked. |
-| Not bot-only (a person pushed to it)                          | Nothing, with a warning naming it.                                                                                                                           |
-| Pull request closed                                           | Nothing, with a warning. Reopening is a human decision.                                                                                                      |
+| Branch and pull request                                       | Action                                                                                                                                                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No branch                                                     | Build the commit, create the branch at it, open a draft pull request, add labels.                                                                                                                 |
+| Bot-only, and it already holds exactly this update            | Nothing.                                                                                                                                                                                          |
+| Bot-only, anything differs (newer release, or `master` moved) | Build a new commit on the new base, move the branch to it in one step, update the title and body. The move fails, leaving the branch as it was, if the branch was pushed to since it was checked. |
+| Not bot-only (a person pushed to it)                          | Nothing, with a warning naming it.                                                                                                                                                                |
+| Pull request closed                                           | Nothing, with a warning. Reopening is a human decision.                                                                                                                                           |
 
-The script never merges, approves, marks ready, deletes a branch or comments.
+The script never merges, approves, marks ready or comments.
+
+The commit is built on a temporary branch named `<branch>-staging-<random>`,
+created at the base commit with no pull request, because
+`createCommitOnBranch` can only write to a branch. The bot branch is then
+moved to the new commit in a single update guarded by the commit that was
+checked, so it never points at the base or an ancestor of it: a pull request
+whose head is reachable from the default branch is treated by GitHub as merged
+and closes. The script deletes the temporary branch when the commit is made or
+the attempt fails, and that is the only branch it deletes. If the delete fails it
+warns instead of failing the run. A run killed in
+between leaves the temporary branch behind; delete it by hand.
 
 ## The changeset and the pull request body
 
