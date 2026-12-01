@@ -137,6 +137,13 @@ const ABI = [{ type: 'function', name: 'f', inputs: [], outputs: [] }];
 const SPECIFIER = '@polygonlabs/meta/abi/mainnet/v1/pos/ChildERC20';
 const ABI_PATH = 'packages/maticjs/src/abi/ChildERC20.ts';
 const abiText = renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi: ABI });
+const PLASMA_SPECIFIER = '@polygonlabs/meta/abi/mainnet/v1/plasma/ChildERC20';
+const PLASMA_PATH = 'packages/maticjs/src/abi/plasma/ChildERC20.ts';
+const plasmaText = renderAbiFile({
+  specifier: PLASMA_SPECIFIER,
+  name: 'PlasmaChildERC20',
+  abi: ABI
+});
 
 const MANIFEST: Manifest = {
   from: '1.1.1',
@@ -401,22 +408,44 @@ describe('checkAbiFile', () => {
   });
   it('accepts every ABI file the SDK vendors, with its real keys, names and internalTypes', () => {
     const abiDir = fileURLToPath(new URL('../../src/abi/', import.meta.url));
-    const vendored = [abiDir, `${abiDir}plasma/`].flatMap((dir) =>
-      readdirSync(dir)
+    const vendored = ['', 'plasma/'].flatMap((folder) =>
+      readdirSync(`${abiDir}${folder}`)
         .filter((name) => name.endsWith('.ts'))
-        .map((name) => readFileSync(`${dir}${name}`, 'utf8'))
-        .filter((text) => text.startsWith('// GENERATED FROM'))
+        .map((name) => ({
+          path: `packages/maticjs/src/abi/${folder}${name}`,
+          text: readFileSync(`${abiDir}${folder}${name}`, 'utf8')
+        }))
+        .filter(({ text }) => text.startsWith('// GENERATED FROM'))
     );
     expect(vendored).to.have.length(21);
-    for (const original of vendored) {
-      // Plasma files are named under a prefix the path check does not allow, so each
-      // one is checked under a plain name; only the ABI inside is under test.
-      const { specifier, abi } = parseAbiFile({ text: original });
-      const text = renderAbiFile({ specifier, name: 'Probe', abi });
-      expect(() =>
-        checkAbiFile({ path: 'packages/maticjs/src/abi/Probe.ts', text, baseText: text })
-      ).not.to.throw();
+    for (const { path, text } of vendored) {
+      expect(() => checkAbiFile({ path, text, baseText: text })).not.to.throw();
     }
+  });
+  describe('in the plasma folder', () => {
+    const checkPlasma = (text: string, path = PLASMA_PATH) =>
+      checkAbiFile({ path, text, baseText: plasmaText });
+    it('accepts a file that declares its Plasma binding', () => {
+      expect(() => checkPlasma(plasmaText)).not.to.throw();
+    });
+    it('rejects a file that declares another binding, including the unprefixed one', () => {
+      for (const name of ['ChildERC20', 'PlasmaChildERC721']) {
+        expect(() =>
+          checkPlasma(renderAbiFile({ specifier: PLASMA_SPECIFIER, name, abi: ABI }))
+        ).to.throw(/not PlasmaChildERC20ABI/);
+      }
+    });
+    it('rejects the barrel, a deeper path and another folder', () => {
+      expect(() => checkPlasma(plasmaText, 'packages/maticjs/src/abi/plasma/index.ts')).to.throw(
+        /not a generated file/
+      );
+      for (const path of [
+        'packages/maticjs/src/abi/plasma/sub/ChildERC20.ts',
+        'packages/maticjs/src/abi/other/ChildERC20.ts'
+      ]) {
+        expect(() => checkPlasma(plasmaText, path)).to.throw(/not an ABI file/);
+      }
+    });
   });
   describe('free text inside an ABI item', () => {
     const param = (fields: object = {}) => ({
@@ -760,6 +789,27 @@ describe('checkArtifact', () => {
         /identifier|type grammar/
       );
     }
+  });
+  it('names a changed Plasma ABI file plasma/<File> and derives the bump from it', () => {
+    const plasmaRun = ({ abi, bump }: { abi: unknown[]; bump: 'patch' | 'minor' }) =>
+      checkArtifact({
+        manifest: { ...MANIFEST, changed: [...MANIFEST.changed, PLASMA_PATH] },
+        readNew: (path) => {
+          if (path === PLASMA_PATH) {
+            return renderAbiFile({ specifier: PLASMA_SPECIFIER, name: 'PlasmaChildERC20', abi });
+          }
+          if (path === '.changeset/meta-sync-1-2-0.md')
+            return renderChangeset({ target: TARGET, bump });
+          return files[path] ?? '';
+        },
+        readBase: (path) => (path === PLASMA_PATH ? plasmaText : (base[path] ?? null))
+      });
+    const added = plasmaRun({
+      abi: [...ABI, { type: 'function', name: 'h', inputs: [], outputs: [] }],
+      bump: 'patch'
+    });
+    expect(added.contracts.map((c) => c.name)).to.deep.equal(['ChildERC20', 'plasma/ChildERC20']);
+    expect(plasmaRun({ abi: [], bump: 'minor' }).bump).to.equal('minor');
   });
   it('rejects an ABI file that does not exist in the base', () => {
     const path = 'packages/maticjs/src/abi/Brand.ts';

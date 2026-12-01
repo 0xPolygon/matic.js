@@ -39,6 +39,7 @@ const ALLOWLIST = [
   /^packages\/maticjs\/package\.json$/,
   /^pnpm-lock\.yaml$/,
   new RegExp(`^packages/maticjs/src/abi/${SEGMENT}\\.ts$`),
+  new RegExp(`^packages/maticjs/src/abi/plasma/${SEGMENT}\\.ts$`),
   new RegExp(`^\\.changeset/meta-sync-${SEGMENT}\\.md$`)
 ];
 

@@ -32,6 +32,10 @@ const META = '@polygonlabs/meta';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
 const LOCKFILE = 'pnpm-lock.yaml';
 const ABI_DIR = 'packages/maticjs/src/abi/';
+// The Plasma bridge's ABIs sit one folder down; each file's binding carries
+// this prefix so it cannot be mistaken for a PoS contract of the same name.
+const PLASMA_FOLDER = 'plasma/';
+const PLASMA_BINDING_PREFIX = 'Plasma';
 const NOT_GENERATED = new Set(['index.ts', 'failed-state-sync.ts']);
 const BRANCH = 'automation/meta-sync';
 const DRY_RUN_BRANCH = 'automation/meta-sync-dryrun';
@@ -324,10 +328,16 @@ const checkAbiItems = ({ path, abi }) => {
  */
 export const checkAbiFile = ({ path, text, baseText }) => {
   if (!path.startsWith(ABI_DIR) || !path.endsWith('.ts')) fail(`${path} is not an ABI file`);
-  const file = path.slice(ABI_DIR.length, -'.ts'.length);
+  const key = path.slice(ABI_DIR.length, -'.ts'.length);
+  const plasma = key.startsWith(PLASMA_FOLDER);
+  const file = plasma ? key.slice(PLASMA_FOLDER.length) : key;
+  // Only the ABI folder itself and its plasma folder hold generated files; a
+  // deeper path or any other folder leaves a slash in the file name.
+  if (file.includes('/')) fail(`${path} is not an ABI file`);
   if (NOT_GENERATED.has(`${file}.ts`)) fail(`${path} is not a generated file and may not change`);
+  const binding = plasma ? `${PLASMA_BINDING_PREFIX}${file}` : file;
   const parsed = parseAbiFile({ text });
-  if (parsed.name !== file) fail(`${path} declares ${parsed.name}ABI, not ${file}ABI`);
+  if (parsed.name !== binding) fail(`${path} declares ${parsed.name}ABI, not ${binding}ABI`);
   const { specifier: baseSpecifier } = parseAbiFile({ text: baseText });
   if (parsed.specifier !== baseSpecifier) {
     fail(

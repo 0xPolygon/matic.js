@@ -13,8 +13,8 @@
  * Run: `node scripts/abi-diff.mjs --before <dir> --after <dir> --src <dir>
  *   --hand <file> [--json <out>] [--md <out>] [--from <v>] [--to <v>]`.
  */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { keccak_256 } from '@noble/hashes/sha3.js';
@@ -128,12 +128,20 @@ const isGeneratedFile = (file) => {
   return firstLine.startsWith(GENERATED_HEADER);
 };
 
+// The ABI directory and its `plasma` folder, which holds the Plasma bridge's
+// ABIs; nothing deeper. A folder missing on one side reads as no files.
+const GENERATED_FOLDERS = ['', 'plasma'];
+
 const generatedFilesIn = (dir) =>
-  readdirSync(dir)
-    .filter((name) => name.endsWith('.ts'))
-    .sort()
-    .map((name) => join(dir, name))
-    .filter(isGeneratedFile);
+  GENERATED_FOLDERS.flatMap((folder) => {
+    const path = join(dir, folder);
+    if (!existsSync(path)) return [];
+    return readdirSync(path)
+      .filter((name) => name.endsWith('.ts'))
+      .sort()
+      .map((name) => join(path, name))
+      .filter(isGeneratedFile);
+  });
 
 const loadArrays = async (file) => {
   const mod = await import(pathToFileURL(resolve(file)).href);
@@ -141,13 +149,16 @@ const loadArrays = async (file) => {
 };
 
 // Generated files are read as the data they are, never imported: the ABI in
-// them came from a package that may have been published minutes ago.
+// them came from a package that may have been published minutes ago. A
+// contract is keyed by its path under `dir` without the extension
+// (`ChildERC20`, `plasma/ChildERC20`): both bridges vendor contracts of the
+// same file name, and keying by file name alone would let one hide the other.
 const loadGenerated = (dir) => {
   const out = new Map();
   for (const file of generatedFilesIn(dir)) {
     const { abi } = parseAbiFile({ text: readFileSync(file, 'utf8') });
     if (!Array.isArray(abi)) throw new Error(`${file} does not hold an ABI array`);
-    out.set(basename(file, '.ts'), abi);
+    out.set(relative(dir, file).split(sep).join('/').slice(0, -'.ts'.length), abi);
   }
   return out;
 };

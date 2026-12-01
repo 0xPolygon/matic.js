@@ -49,6 +49,13 @@ const fail = (message) => {
 export const isIdentifier = ({ value }) =>
   typeof value === 'string' && value.length <= MAX_NAME && NAME.test(value);
 
+/**
+ * A contract is named by its ABI file, the key abi-diff.mjs uses: an identifier,
+ * or one under `plasma/` for the Plasma bridge's ABIs. No other folder.
+ */
+const isContractName = ({ value }) =>
+  isIdentifier({ value: typeof value === 'string' ? value.replace(/^plasma\//, '') : value });
+
 const isSolidityInteger = ({ bits }) => bits >= 8 && bits <= 256 && bits % 8 === 0;
 
 // An elementary Solidity type as the ABI JSON spells it. Contract and enum
@@ -319,7 +326,7 @@ export const renderPrBody = ({ from, to, bump, contracts }) => {
   if (!BUMPS.includes(bump)) fail('The changeset bump is not empty, patch or minor');
   const sorted = [...contracts].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const { name } of sorted) {
-    if (typeof name !== 'string' || name.length > MAX_NAME || !NAME.test(name)) {
+    if (!isContractName({ value: name })) {
       fail('A contract name is outside the identifier grammar');
     }
   }

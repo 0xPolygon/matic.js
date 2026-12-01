@@ -156,7 +156,17 @@ each file to its legitimate shape:
 - `packages/maticjs/package.json`
 - `pnpm-lock.yaml`
 - `packages/maticjs/src/abi/*.ts`
+- `packages/maticjs/src/abi/plasma/*.ts`
 - `.changeset/meta-sync-*.md`
+
+Only those two ABI folders, because the generator (`packages/maticjs/scripts/generate-abis.ts`)
+writes only there: the PoS and shared ABIs in `src/abi`, and the Plasma bridge's
+in `src/abi/plasma` (exported at `./plasma/abi`). The patterns are one folder
+level each, so any other folder and anything under `plasma/` is refused. In
+`plasma/` the binding of `<File>.ts` is `Plasma<File>ABI`, and `index.ts` in
+either folder is a barrel that a bump may not change. The ABI summary and the
+pull request body name a Plasma contract `plasma/<File>`, because `ChildERC20`
+and `ERC20Predicate` exist in both bridges.
 
 ## What `open-pr.cjs` does with an existing branch
 

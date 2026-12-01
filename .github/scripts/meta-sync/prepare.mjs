@@ -55,6 +55,9 @@ export const ALLOWLIST = [
   /^packages\/maticjs\/package\.json$/,
   /^pnpm-lock\.yaml$/,
   new RegExp(`^packages/maticjs/src/abi/${SEGMENT}\\.ts$`),
+  // Exactly one level down, for the Plasma bridge's ABIs; a wider pattern
+  // would let any other folder or a deeper path through.
+  new RegExp(`^packages/maticjs/src/abi/plasma/${SEGMENT}\\.ts$`),
   new RegExp(`^\\.changeset/meta-sync-${SEGMENT}\\.md$`)
 ];
 
@@ -62,6 +65,7 @@ export const ALLOWLIST_TEXT = [
   'packages/maticjs/package.json',
   'pnpm-lock.yaml',
   'packages/maticjs/src/abi/*.ts',
+  'packages/maticjs/src/abi/plasma/*.ts',
   '.changeset/meta-sync-*.md'
 ];
 

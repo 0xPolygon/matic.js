@@ -46,6 +46,8 @@ interface PrepareModule {
 }
 interface DiffModule {
   diffAbis: (params: { beforeDir: string; afterDir: string }) => Promise<{
+    onlyBefore: string[];
+    onlyAfter: string[];
     contracts: Record<
       string,
       { added: Item[]; removed: Item[]; changed: Item[]; formatOnly: number }
@@ -413,6 +415,61 @@ describe('the preparing job and the pull-request step', () => {
       expect(buildChangeset({ target: '1.2.1', abiChanged, diff: diffOf(partial) })).to.equal(
         renderChangeset({ target: '1.2.1', bump })
       );
+    }
+  });
+});
+
+describe('a Plasma ABI change', () => {
+  const KEY = 'plasma/ChildERC20';
+  const plasmaFile = (abi: unknown) =>
+    renderAbiFile({
+      specifier: '@polygonlabs/meta/abi/mainnet/v1/plasma/ChildERC20',
+      name: 'PlasmaChildERC20',
+      abi
+    });
+  const before = [fn({ name: 'gone' }), fn({ name: 'kept' })];
+  const after = [fn({ name: 'kept' }), fn({ name: 'fresh' })];
+
+  it('is named, summarised and levelled the same by abi-diff.mjs and the pull-request step', async () => {
+    const [beforeDir = '', afterDir = ''] = ['plasma-before', 'plasma-after'].map((name) => {
+      const dir = join(scratch, name);
+      mkdirSync(join(dir, 'plasma'), { recursive: true });
+      return dir;
+    });
+    writeFileSync(join(beforeDir, 'plasma', 'ChildERC20.ts'), plasmaFile(before));
+    writeFileSync(join(afterDir, 'plasma', 'ChildERC20.ts'), plasmaFile(after));
+    const diff = await diffAbis({ beforeDir, afterDir });
+    expect(Object.keys(diff.contracts)).to.deep.equal([KEY]);
+    const summary = summarizeAbiChange({
+      baseText: plasmaFile(before),
+      newText: plasmaFile(after)
+    });
+    expect(summary.removed.map((i) => i.signature)).to.deep.equal(['gone()']);
+    expect(diff.contracts[KEY]?.removed.map((i) => i.signature)).to.deep.equal(['gone()']);
+    expect(summary.added.map((i) => i.signature)).to.deep.equal(['fresh()']);
+    expect(diff.contracts[KEY]?.added.map((i) => i.signature)).to.deep.equal(['fresh()']);
+    // The Plasma ABIs are exported at ./plasma/abi, so a removed item is minor like any other.
+    const bump = deriveBump({ contracts: [{ name: KEY, summary }] });
+    expect(bump).to.equal('minor');
+    expect(buildChangeset({ target: '1.2.1', abiChanged: true, diff })).to.equal(
+      renderChangeset({ target: '1.2.1', bump })
+    );
+    expect(
+      renderPrBody({ from: '1.1.1', to: '1.2.1', bump, contracts: [{ name: KEY, summary }] })
+    ).to.include(`### \`${KEY}\``);
+  });
+
+  it('is the only folder a contract name may carry', () => {
+    const empty = { added: [], removed: [], changed: [], formatOnly: 0 };
+    for (const name of ['plasma/sub/X', 'other/X', 'plasma/plasma/X', 'plasma/']) {
+      expect(() =>
+        renderPrBody({
+          from: '1.1.1',
+          to: '1.2.1',
+          bump: 'patch',
+          contracts: [{ name, summary: empty }]
+        })
+      ).to.throw(/name/);
     }
   });
 });

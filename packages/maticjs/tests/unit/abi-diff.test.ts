@@ -167,17 +167,45 @@ const AFTER: unknown[] = [
   }
 ];
 
+// The Plasma bridge's ABI of the same file name as the one above, with a change
+// of its own, so a lookup by file name alone would show one for the other.
+const PLASMA_BEFORE: unknown[] = [fn({ name: 'stable', inputs: [{ name: 'a', type: 'uint256' }] })];
+const PLASMA_AFTER: unknown[] = [
+  ...PLASMA_BEFORE,
+  fn({ name: 'plasmaAdded', inputs: [{ name: 'who', type: 'address' }] })
+];
+
 const generated = mkdtempSync(join(tmpdir(), 'abi-diff-sample-'));
-const writeSample = ({ dir, abi }: { dir: string; abi: unknown[] }) => {
-  mkdirSync(dir);
+const writeSample = ({
+  dir,
+  abi,
+  plasmaAbi
+}: {
+  dir: string;
+  abi: unknown[];
+  plasmaAbi: unknown[];
+}) => {
+  mkdirSync(join(dir, 'plasma'), { recursive: true });
   writeFileSync(
     join(dir, 'Sample.ts'),
     renderAbiFile({ specifier: 'fixture/Sample', name: 'Sample', abi })
   );
+  writeFileSync(
+    join(dir, 'plasma', 'Sample.ts'),
+    renderAbiFile({ specifier: 'fixture/plasma/Sample', name: 'PlasmaSample', abi: plasmaAbi })
+  );
   return dir;
 };
-const beforeDir = writeSample({ dir: join(generated, 'before'), abi: BEFORE });
-const afterDir = writeSample({ dir: join(generated, 'after'), abi: AFTER });
+const beforeDir = writeSample({
+  dir: join(generated, 'before'),
+  abi: BEFORE,
+  plasmaAbi: PLASMA_BEFORE
+});
+const afterDir = writeSample({
+  dir: join(generated, 'after'),
+  abi: AFTER,
+  plasmaAbi: PLASMA_AFTER
+});
 afterAll(() => {
   rmSync(generated, { recursive: true, force: true });
 });
@@ -275,6 +303,15 @@ describe('diffAbis', () => {
     expect(signatures(contract.changed)).to.not.include('legacyForm(address)');
   });
 
+  it('keys a Plasma contract by its folder, so it never replaces the contract of the same file name', async () => {
+    const { diff, contract } = await sample();
+    expect(Object.keys(diff.contracts)).to.deep.equal(['Sample', 'plasma/Sample']);
+    expect(signatures(contract.added)).to.deep.equal(['addedFn(address)']);
+    expect(signatures(diff.contracts['plasma/Sample']?.added ?? [])).to.deep.equal([
+      'plasmaAdded(address)'
+    ]);
+  });
+
   it('reports no contracts on one side only for matching directories', async () => {
     const { diff } = await sample();
     expect(diff.onlyBefore).to.deep.equal([]);
@@ -343,10 +380,13 @@ describe('diffAbis', () => {
     });
   });
 
-  it('finds the 14 vendored contracts and no difference against itself', async () => {
+  it('finds the 21 vendored contracts, 7 of them Plasma, and no difference against itself', async () => {
     const diff = await diffAbis({ beforeDir: realAbiDir, afterDir: realAbiDir });
     const results = Object.values(diff.contracts);
-    expect(results).to.have.lengthOf(14);
+    expect(results).to.have.lengthOf(21);
+    expect(Object.keys(diff.contracts).filter((key) => key.startsWith('plasma/'))).to.have.lengthOf(
+      7
+    );
     for (const r of results) {
       expect(r.added).to.deep.equal([]);
       expect(r.removed).to.deep.equal([]);
@@ -445,6 +485,7 @@ describe('renderMarkdown', () => {
   it('renders the contract table row and the item lists', async () => {
     const md = await render(new Set());
     expect(md).to.include('| Sample | 1 | 3 | 4 | 1 |');
+    expect(md).to.include('| plasma/Sample | 1 | 0 | 0 | 0 |');
     expect(md).to.include('- `function removedFn(uint256)` `0xd7b021fe`');
     expect(md).to.include('0 other contracts are unchanged.');
   });

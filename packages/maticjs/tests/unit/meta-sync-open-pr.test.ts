@@ -43,9 +43,14 @@ const PACKAGE_JSON = 'packages/maticjs/package.json';
 const LOCKFILE = 'pnpm-lock.yaml';
 const ABI_PATH = 'packages/maticjs/src/abi/ChildERC20.ts';
 const SPECIFIER = '@polygonlabs/meta/abi/mainnet/v1/pos/ChildERC20';
+const PLASMA_ABI_PATH = 'packages/maticjs/src/abi/plasma/ChildERC20.ts';
+const PLASMA_SPECIFIER = '@polygonlabs/meta/abi/mainnet/v1/plasma/ChildERC20';
 const fn = (name: string) => ({ type: 'function', name, inputs: [], outputs: [] });
 const abiFile = (abi: unknown[]) =>
   renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi });
+
+const plasmaAbiFile = (abi: unknown[]) =>
+  renderAbiFile({ specifier: PLASMA_SPECIFIER, name: 'PlasmaChildERC20', abi });
 
 const packageJson = (range: string) =>
   `{\n  "devDependencies": {\n    "@polygonlabs/meta": "${range}"\n  }\n}\n`;
@@ -179,6 +184,8 @@ beforeAll(() => {
   writeFileSync(join(root, LOCKFILE), lockfile('1.1.1'));
   mkdirSync(join(root, 'packages/maticjs/src/abi'), { recursive: true });
   writeFileSync(join(root, ABI_PATH), abiFile([fn('f')]));
+  mkdirSync(join(root, 'packages/maticjs/src/abi/plasma'), { recursive: true });
+  writeFileSync(join(root, PLASMA_ABI_PATH), plasmaAbiFile([fn('f')]));
   process.chdir(root);
   process.env.META_SYNC_APP_SLUG = 'app';
 });
@@ -212,6 +219,18 @@ describe('open-pr.cjs refusals', () => {
     expect(err)
       .property('message')
       .match(/outside the allowlist/);
+  });
+
+  it('refuses a manifest path in a folder under plasma', async () => {
+    stage({
+      manifestFields: {
+        changed: [...manifest.changed, 'packages/maticjs/src/abi/plasma/sub/X.ts']
+      }
+    });
+    const err = await failure(mocks().run());
+    expect(err)
+      .property('message')
+      .match(/outside the allowlist: packages\/maticjs\/src\/abi\/plasma\/sub\/X\.ts/);
   });
 
   it('refuses an artifact file that is a symlink', async () => {
@@ -273,6 +292,23 @@ describe('open-pr.cjs rendering what it publishes', () => {
     expect(created).property('body').contain('- `function g()`');
     expect(created).property('body').not.contain('@everyone');
     expect(created).property('body').not.contain('evil.example');
+  });
+
+  it('opens the pull request for a changed Plasma ABI file, under the name plasma/<File>', async () => {
+    stage({
+      manifestFields: { changed: [CHANGESET, PLASMA_ABI_PATH, PACKAGE_JSON, LOCKFILE] },
+      files: {
+        ...artifactFiles,
+        [PLASMA_ABI_PATH]: plasmaAbiFile([fn('f'), fn('g')]),
+        [CHANGESET]: renderChangeset({ target: TARGET, bump: 'patch' })
+      }
+    });
+    const { github, core, run } = mocks({ branchExists: false });
+    await run();
+    expect(core.setFailed.mock.calls).to.have.length(0);
+    const created = github.rest.pulls.create.mock.calls[0]?.[0];
+    expect(created).property('body').contain('| `plasma/ChildERC20` | 1 | 0 | 0 | 0 |');
+    expect(created).property('body').contain('- `function g()`');
   });
 
   it('refuses a changeset whose body is not the rendered one, writing nothing', async () => {
