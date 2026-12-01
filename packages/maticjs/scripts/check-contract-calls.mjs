@@ -22,15 +22,18 @@
  *   (3) a doc-comment `@internal` marker: a member documented as internal but
  *       still typed and reachable is public in practice, so it is made private
  *       instead;
- *   (4) a class member that holds a `ContractCaller` and is not an ECMAScript
- *       `#` member, whatever it is named, or a member named `caller` that is
- *       not `#caller`: a TypeScript `private` member is still printed in the
- *       declarations and reachable from JavaScript, an ECMAScript `#` field is
- *       neither. A member holds a caller when its type is `ContractCaller`
+ *   (4) a class member that holds a `ContractCaller`, whatever it is named,
+ *       or a member named `caller`, that is not TypeScript `private` (public
+ *       and `protected` both fail): the caller is not part of the typed API.
+ *       A member holds a caller when its type is `ContractCaller`
  *       with any type arguments, alone or in a union (`| undefined`), whether
  *       declared or inferred, as a property or a constructor parameter
  *       property. Properties of constructor-config interfaces and object
  *       literals are inputs, not members of a handle, and are not covered;
+ *   (6) any ECMAScript `#` member in `src` (field, method or accessor): the
+ *       SDK's objects must keep working through Proxy-based wrappers such as
+ *       Vue's `reactive()`, and a `#` member throws "Cannot read private
+ *       member" when read through one. Use TypeScript `private` instead;
  *   (5) a public `read`, `write`, `prepareWrite` or `estimateGas` signature on
  *       `ContractCaller` whose method parameter is typed `string` (or a union
  *       or type parameter that admits any `string`): the compiler accepts a
@@ -63,7 +66,7 @@ const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * Reviewed exceptions: `{ rule, file, code, reason }`, where `file` is
- * relative to `src`, `code` is the trimmed source line and `rule` is 1 to 5.
+ * relative to `src`, `code` is the trimmed source line and `rule` is 1 to 6.
  * Expected to stay empty.
  */
 export const ALLOWLIST = [];
@@ -324,18 +327,32 @@ export const inspectProgram = ({ program, srcDir, allowlist = ALLOWLIST }) => {
             ts.ModifierFlags.Protected |
             ts.ModifierFlags.Readonly)) !==
           0;
+      if (isClassMember && node.name !== undefined && ts.isPrivateIdentifier(node.name)) {
+        const { line, code } = lineOf({ sf, node });
+        report({
+          rule: 6,
+          file,
+          line,
+          code,
+          message: `an ECMAScript # member (${node.name.text}): it throws "Cannot read private member" when the object is read through a Proxy-based wrapper such as Vue's reactive(). Use a TypeScript private member instead`
+        });
+      }
       if (isClassMember || isParameterProperty) {
         const named =
           node.name !== undefined &&
           (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
           node.name.text === 'caller';
+        const isHashMember = node.name !== undefined && ts.isPrivateIdentifier(node.name);
         const holdsCaller =
-          !(node.name !== undefined && ts.isPrivateIdentifier(node.name)) &&
+          !isHashMember &&
           !ts.isMethodDeclaration(node) &&
           !ts.isGetAccessorDeclaration(node) &&
           !ts.isSetAccessorDeclaration(node) &&
           isCallerType({ type: checker.getTypeAtLocation(node), srcDir });
-        if (named || holdsCaller) {
+        const accessibility = ts.getCombinedModifierFlags(node) &
+          (ts.ModifierFlags.Private | ts.ModifierFlags.Protected);
+        const isTsPrivate = (accessibility & ts.ModifierFlags.Private) !== 0;
+        if ((named || holdsCaller) && !isTsPrivate) {
           const { line, code } = lineOf({ sf, node });
           report({
             rule: 4,
@@ -343,8 +360,8 @@ export const inspectProgram = ({ program, srcDir, allowlist = ALLOWLIST }) => {
             line,
             code,
             message: named
-              ? 'a member named caller must be an ECMAScript #caller field, so it is neither printed in the declarations nor reachable'
-              : 'a class member that holds a ContractCaller must be an ECMAScript # member, so it is neither printed in the declarations nor reachable'
+              ? 'a member named caller must be TypeScript private (not public, not protected), so it is not part of the typed API'
+              : 'a class member that holds a ContractCaller must be TypeScript private (not public, not protected), so it is not part of the typed API'
           });
         }
       }

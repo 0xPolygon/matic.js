@@ -11,11 +11,11 @@
  * token class inherited that surface, which forced *all* code that
  * touched contracts to live somewhere in that hierarchy. The rewrite
  * replaces the chain with composition: each token class
- * (`ERC20`, `ERC721`, …) holds a `#caller` field and forwards through
- * it. The caller is an ECMAScript private field, not a TypeScript
- * `private` member or a doc-comment marker on a public one, so it is
- * neither reachable from JavaScript nor printed in the published type
- * declarations.
+ * (`ERC20`, `ERC721`, …) holds a `private` `caller` member and forwards
+ * through it. The caller is a TypeScript `private` member, not a doc-comment
+ * marker on a public one, so it is not part of the typed API. It is not an
+ * ECMAScript `#` field: those throw when an object is read through a
+ * Proxy-based wrapper such as Vue's `reactive()`.
  *
  * # Typed against the ABI
  *

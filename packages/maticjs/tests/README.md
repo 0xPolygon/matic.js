@@ -191,8 +191,10 @@ All of them run offline in the unit tier.
 - **Gate** (`contract-calls-gate`) runs `scripts/check-contract-calls.mjs`,
   which fails on a bare `Adapter.read`, on a method name that is not a literal,
   on an `@internal` tag, on a class member named `caller` or typed
-  `ContractCaller` that is not `#private`, and on a public caller signature
-  that takes its method name as a plain string. The test feeds it a small
+  `ContractCaller` that is not TypeScript `private`, on any ECMAScript `#`
+  member (which throws through a Proxy-based wrapper such as Vue's
+  `reactive()`), and on a public caller signature that takes its method name as
+  a plain string. The test feeds it a small
   program that breaks each rule to show that it fires. Run it by hand with
   `pnpm run check:contract-calls`.
 - **Built-in adapter registry**: `pnpm run test:pack` (and, after a build,

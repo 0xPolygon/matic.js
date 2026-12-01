@@ -15,7 +15,6 @@ import type { PlasmaAddresses } from '../../src/plasma/addresses.ts';
 
 import { RootChainABI } from '../../src/abi/RootChain.ts';
 import { RootChainManagerABI } from '../../src/abi/RootChainManager.ts';
-import { ContractCaller } from '../../src/internal/contract-caller.ts';
 import { noopLogger } from '../../src/logger.ts';
 import { PlasmaClient } from '../../src/plasma/plasma-client.ts';
 import { POSClient } from '../../src/pos-client.ts';
@@ -42,12 +41,13 @@ const builtOver = (abi: unknown): number => built.filter((a) => a === abi).lengt
 
 /**
  * The contract callers inside the bridge handles are an implementation detail
- * of the SDK, not something a consumer may reach. They were once readable
- * members marked as internal in a comment only, so they appeared in the
- * published declarations and were reachable from plain JavaScript. They are
- * now `#` fields: absent from the declarations, and not a property at run
- * time. The `@ts-expect-error` lines below are checked by `tsc`, so each one
- * fails the typecheck the day the member comes back.
+ * of the SDK, not part of its typed API. They were once readable members marked
+ * as internal in a comment only. They are now TypeScript `private` members, so
+ * reading one is a compile error. They are not ECMAScript `#` fields: those
+ * throw when an object is read through a Proxy-based wrapper, which
+ * `proxy-wrapped-instances.test.ts` covers. The `@ts-expect-error` lines below
+ * are checked by `tsc`, so each one fails the typecheck the day the member
+ * becomes readable again.
  */
 
 const ADDRESSES: NetworkAddresses = {
@@ -89,7 +89,7 @@ class NoopAdapter implements Adapter {
   }
 }
 
-describe('the callers inside the bridge handles are not reachable', () => {
+describe('the callers inside the bridge handles are private', () => {
   const init = (): Promise<POSClient> =>
     POSClient.init({
       network: 'mainnet',
@@ -98,23 +98,19 @@ describe('the callers inside the bridge handles are not reachable', () => {
       addresses: ADDRESSES
     });
 
-  it('RootChainManager has no caller member, in the types or at run time', async () => {
+  it('reading RootChainManager.caller is a compile error', async () => {
     const pos = await init();
     // @ts-expect-error the member is private to the class
     void pos.rootChainManager.caller;
-    expect('caller' in pos.rootChainManager).equals(false);
-    expect(Object.getOwnPropertyNames(pos.rootChainManager)).not.include('caller');
   });
 
-  it('RootChain has no caller member, in the types or at run time', async () => {
+  it('reading RootChain.caller is a compile error', async () => {
     const pos = await init();
     // @ts-expect-error the member is private to the class
     void pos.rootChain.caller;
-    expect('caller' in pos.rootChain).equals(false);
-    expect(Object.getOwnPropertyNames(pos.rootChain)).not.include('caller');
   });
 
-  it('GasSwapper has no caller member, in the types or at run time', () => {
+  it('reading GasSwapper.caller is a compile error', () => {
     const swapper = new GasSwapper({
       adapter: new NoopAdapter(),
       getAddress: () => Promise.resolve('0x1111111111111111111111111111111111111111'),
@@ -122,33 +118,6 @@ describe('the callers inside the bridge handles are not reachable', () => {
     });
     // @ts-expect-error the member is private to the class
     void swapper.caller;
-    expect('caller' in swapper).equals(false);
-    expect(Object.getOwnPropertyNames(swapper)).not.include('caller');
-  });
-
-  it('no own property of a handle holds a ContractCaller, whatever it is named', async () => {
-    const pos = await init();
-    const swapper = new GasSwapper({
-      adapter: new NoopAdapter(),
-      getAddress: () => Promise.resolve('0x1111111111111111111111111111111111111111'),
-      logger: noopLogger
-    });
-    const holders = {
-      pos,
-      rootChainManager: pos.rootChainManager,
-      rootChain: pos.rootChain,
-      swapper
-    };
-    for (const [name, handle] of Object.entries(holders)) {
-      const properties: Array<string | symbol> = [
-        ...Object.getOwnPropertyNames(handle),
-        ...Object.getOwnPropertySymbols(handle)
-      ];
-      const holding = properties.filter(
-        (key) => Reflect.get(handle, key) instanceof ContractCaller
-      );
-      expect(holding.map(String), `${name} exposes a ContractCaller`).deep.equals([]);
-    }
   });
 
   it('the handles still call through their private caller', async () => {

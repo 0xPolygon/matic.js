@@ -129,9 +129,12 @@ test fails CI.
   on viem, ethers v5 and ethers v6. No other module converts or checks such a
   value. A value that does not match fails with an SDK error that names the
   method and field.
-- **Keep what is not public API unreachable.** Use a `#private` field and pass
-  the value in through construction. Do not mark a public member `@internal`
-  instead.
+- **Keep what is not public API private.** Use a TypeScript `private`
+  member and pass the value in through construction. Do not use an ECMAScript
+  `#` field: the SDK's objects must keep working through Proxy-based wrappers
+  such as Vue's `reactive()`, where a `#` field throws (the promise is in
+  [Inspectable by design](packages/maticjs/README.md#inspectable-by-design)).
+  Do not mark a public member `@internal` instead.
 
 Why:
 
@@ -140,15 +143,18 @@ Why:
 - The three libraries return different values for the same call.
 - A member documented as internal but still typed and reachable is public in
   practice.
+- A `#` field throws when the object is read through a Proxy, so a consumer
+  that wraps an SDK object in a reactive wrapper would break on the first call.
 
 ### Enforcement
 
 The compiler rejects a method name, argument list or result type that the ABI
 does not have. `packages/maticjs/scripts/check-contract-calls.mjs` fails on a
 bare `Adapter.read`, on a method name that is neither a literal nor a name a
-helper forwards as a type parameter, on an `@internal` tag and on a class member
-named `caller`, or typed `ContractCaller` under any name, that is not `#private`,
-and on a public `ContractCaller` `read`, `write`, `prepareWrite` or `estimateGas`
+helper forwards as a type parameter, on an `@internal` tag, on a class member
+named `caller`, or typed `ContractCaller` under any name, that is not TypeScript
+`private`, on any ECMAScript `#` member in `src`, and on a public
+`ContractCaller` `read`, `write`, `prepareWrite` or `estimateGas`
 signature whose method parameter is typed `string`. Its allowlist lives in that
 script and nowhere else. `tests/unit/contract-calls-gate.test.ts` runs it in CI, and
 `pnpm --filter @polygonlabs/maticjs run check:contract-calls` runs it by hand.

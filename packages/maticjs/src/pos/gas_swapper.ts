@@ -48,10 +48,10 @@ function amountOf(depositAmount: string): bigint {
 }
 
 export class GasSwapper {
-  readonly #caller: ContractCaller<typeof GasSwapperABI>;
+  private readonly caller: ContractCaller<typeof GasSwapperABI>;
 
   constructor(config: GasSwapperConfig) {
-    this.#caller = new ContractCaller({
+    this.caller = new ContractCaller({
       adapter: config.adapter,
       getAddress: config.getAddress,
       abi: GasSwapperABI,
@@ -79,7 +79,7 @@ export class GasSwapper {
       error: DepositError,
       info: { operation: 'depositWithGas', mode: 'write', tokenAddress, method: 'swapAndBridge' },
       run: () =>
-        this.#caller.write(
+        this.caller.write(
           'swapAndBridge',
           [tokenAddress, amountOf(depositAmount), userAddress, swapCallData],
           options
@@ -104,7 +104,7 @@ export class GasSwapper {
         method: 'swapAndBridge'
       },
       run: () =>
-        this.#caller.prepareWrite(
+        this.caller.prepareWrite(
           'swapAndBridge',
           [tokenAddress, amountOf(depositAmount), userAddress, swapCallData],
           options

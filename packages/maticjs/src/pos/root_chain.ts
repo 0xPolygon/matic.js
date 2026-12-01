@@ -53,16 +53,16 @@ export type RootChainConfig = RootChainSettings &
 const DEFAULT_ROOT_CHAIN_BLOCK: BlockTag = 'safe';
 
 export class RootChain {
-  readonly #caller: ContractCaller<typeof RootChainABI>;
+  private readonly caller: ContractCaller<typeof RootChainABI>;
   readonly defaultBlock: BlockTag;
 
   constructor(config: RootChainConfig) {
     this.defaultBlock = config.defaultBlock ?? DEFAULT_ROOT_CHAIN_BLOCK;
     if ('caller' in config) {
       const { caller } = config;
-      this.#caller = caller;
+      this.caller = caller;
     } else {
-      this.#caller = new ContractCaller({
+      this.caller = new ContractCaller({
         adapter: config.adapter,
         getAddress: config.getAddress,
         abi: RootChainABI,
@@ -83,7 +83,7 @@ export class RootChain {
     return withOperation({
       error: CheckpointReadError,
       info: { operation: 'getLastChildBlock', mode: 'read', method: 'getLastChildBlock' },
-      run: () => this.#caller.read('getLastChildBlock', [], { blockTag: this.defaultBlock })
+      run: () => this.caller.read('getLastChildBlock', [], { blockTag: this.defaultBlock })
     });
   }
 
@@ -104,9 +104,9 @@ export class RootChain {
       run: () =>
         findCheckpointSlot({
           childBlockNumber,
-          readCurrentHeaderBlock: () => this.#caller.read('currentHeaderBlock', [], { blockTag }),
+          readCurrentHeaderBlock: () => this.caller.read('currentHeaderBlock', [], { blockTag }),
           readHeaderBlocks: async (headerId: bigint) => {
-            const [, start, end] = await this.#caller.read('headerBlocks', [headerId], {
+            const [, start, end] = await this.caller.read('headerBlocks', [headerId], {
               blockTag
             });
             return { start, end };

@@ -90,21 +90,21 @@ import { ContractCaller } from '../internal/contract-caller.js';
 import type { WriteCall } from '../internal/contract-caller.js';
 
 export class Handle {
-  readonly #caller: ContractCaller;
+  private readonly caller: ContractCaller;
   constructor(adapter: Adapter) {
-    this.#caller = new ContractCaller(adapter);
+    this.caller = new ContractCaller(adapter);
   }
   read() {
-    return this.#caller.read('balanceOf', []);
+    return this.caller.read('balanceOf', []);
   }
   byDescriptor(call: WriteCall) {
-    return this.#caller.write(call);
+    return this.caller.write(call);
   }
   literalDescriptor() {
-    return this.#caller.prepareWrite({ method: 'approve', args: [] });
+    return this.caller.prepareWrite({ method: 'approve', args: [] });
   }
   forward<N extends 'approve' | 'transfer'>(method: N) {
-    return this.#caller.write(method, []);
+    return this.caller.write(method, []);
   }
 }
 `;
@@ -122,7 +122,7 @@ describe('contract-calls gate', { timeout: 30_000 }, () => {
     expect(gate.ALLOWLIST).lengthOf(0);
   });
 
-  it('accepts literals, descriptors, forwarded names and a #caller field', () => {
+  it('accepts literals, descriptors, forwarded names and a private caller member', () => {
     const { violations, counts } = run({
       files: {
         'pos/clean.ts': CLEAN,
@@ -185,35 +185,42 @@ export class Marked {
     expect(violations[0]).property('line', 3);
   });
 
-  it('fails a caller member that is not a #caller field', () => {
+  it('fails a caller member that is not TypeScript private', () => {
     const { violations } = run({
       files: {
         'pos/members.ts': `
 import type { ContractCaller } from '../internal/contract-caller.js';
 export class Public { readonly caller!: ContractCaller; }
-export class TsPrivate { private readonly caller!: ContractCaller; }
-export class ParameterProperty { constructor(private readonly caller: ContractCaller) {} }
+export class Protected { protected readonly caller!: ContractCaller; }
+export class ParameterProperty { constructor(readonly caller: ContractCaller) {} }
 export class Accessor { get caller(): number { return 1; } }
+export class Private { private readonly caller!: ContractCaller; }
+export class PrivateParameterProperty { constructor(private readonly caller: ContractCaller) {} }
 export interface Config { caller?: ContractCaller }
 export const wiring = (caller: ContractCaller) => ({ caller });
 `
       }
     });
 
-    expect(violations.map((v) => v.rule)).deep.equal([4, 4, 4, 4]);
+    expect(violations.map((v) => [v.rule, v.line])).deep.equal([
+      [4, 3],
+      [4, 4],
+      [4, 5],
+      [4, 6]
+    ]);
   });
 
-  it('fails any class member that holds a ContractCaller and is not #private, whatever its name', () => {
+  it('fails any class member that holds a ContractCaller and is not TypeScript private, whatever its name', () => {
     const { violations } = run({
       files: {
         'pos/holders.ts': `
 import type { Adapter } from '../adapter.js';
 import { ContractCaller } from '../internal/contract-caller.js';
-export class TsPrivate { private readonly helperCaller!: ContractCaller<readonly string[]>; }
 export class Public { readonly helper!: ContractCaller<readonly string[]>; }
-export class Optional { private readonly maybe: ContractCaller<readonly string[]> | undefined; }
-export class ParameterProperty { constructor(private readonly via: ContractCaller<readonly string[]>) {} }
-export class Inferred { private readonly built = new ContractCaller(null as unknown as Adapter); }
+export class Protected { protected readonly helper!: ContractCaller<readonly string[]>; }
+export class Optional { readonly maybe: ContractCaller<readonly string[]> | undefined; }
+export class ParameterProperty { constructor(readonly via: ContractCaller<readonly string[]>) {} }
+export class Inferred { readonly built = new ContractCaller(null as unknown as Adapter); }
 `
       }
     });
@@ -227,19 +234,24 @@ export class Inferred { private readonly built = new ContractCaller(null as unkn
     ]);
   });
 
-  it('accepts a #private ContractCaller member and callers that are not class members', () => {
+  it('accepts a TypeScript private ContractCaller member and callers that are not class members', () => {
     const { violations } = run({
       files: {
         'pos/fine.ts': `
+import type { Adapter } from '../adapter.js';
 import { ContractCaller } from '../internal/contract-caller.js';
 export class Hidden {
-  readonly #helper: ContractCaller<readonly string[]>;
-  readonly #optional: ContractCaller<readonly string[]> | undefined;
-  constructor(helper: ContractCaller<readonly string[]>) {
-    this.#helper = helper;
-    this.#optional = undefined;
+  private readonly helper: ContractCaller<readonly string[]>;
+  private readonly optional: ContractCaller<readonly string[]> | undefined;
+  private readonly inferred = new ContractCaller(null as unknown as Adapter);
+  constructor(
+    helper: ContractCaller<readonly string[]>,
+    private readonly viaParameter: ContractCaller<readonly string[]>
+  ) {
+    this.helper = helper;
+    this.optional = undefined;
   }
-  use(): unknown { return [this.#helper, this.#optional]; }
+  use(): unknown { return [this.helper, this.optional, this.inferred, this.viaParameter]; }
   build(helper: ContractCaller): ContractCaller { return helper; }
 }
 export interface Config { helperCaller: ContractCaller<readonly string[]> }
@@ -249,6 +261,30 @@ export const wiring = (helperCaller: ContractCaller) => ({ helperCaller });
     });
 
     expect(violations).deep.equal([]);
+  });
+
+  it('fails any ECMAScript # member: a field, a method, an accessor or a static', () => {
+    const { violations } = run({
+      files: {
+        'pos/hash.ts': `
+import type { ContractCaller } from '../internal/contract-caller.js';
+export class Field { readonly #value = 1; use(): number { return this.#value; } }
+export class Method { #helper(): number { return 1; } use(): number { return this.#helper(); } }
+export class Accessor { get #value(): number { return 1; } use(): number { return this.#value; } }
+export class Static { static #count = 0; static next(): number { return Static.#count++; } }
+export class Holder { readonly #caller!: ContractCaller; use(): unknown { return this.#caller; } }
+`
+      }
+    });
+
+    expect(violations.map((v) => [v.rule, v.line])).deep.equal([
+      [6, 3],
+      [6, 4],
+      [6, 5],
+      [6, 6],
+      [6, 7]
+    ]);
+    expect(violations[0]).property('message').contains('Proxy');
   });
 
   it('fails a public ContractCaller signature whose method parameter is typed string', () => {

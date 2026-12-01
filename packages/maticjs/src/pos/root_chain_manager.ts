@@ -36,14 +36,14 @@ export type RootChainManagerConfig =
   | { caller: ContractCaller<typeof RootChainManagerABI> };
 
 export class RootChainManager {
-  readonly #caller: ContractCaller<typeof RootChainManagerABI>;
+  private readonly caller: ContractCaller<typeof RootChainManagerABI>;
 
   constructor(config: RootChainManagerConfig) {
     if ('caller' in config) {
       const { caller } = config;
-      this.#caller = caller;
+      this.caller = caller;
     } else {
-      this.#caller = new ContractCaller({
+      this.caller = new ContractCaller({
         adapter: config.adapter,
         getAddress: config.getAddress,
         abi: RootChainManagerABI,
@@ -69,7 +69,7 @@ export class RootChainManager {
     return withOperation({
       error: DepositError,
       info: { operation: 'deposit', mode: 'write', tokenAddress, method: 'depositFor' },
-      run: () => this.#caller.write('depositFor', [userAddress, tokenAddress, depositData], options)
+      run: () => this.caller.write('depositFor', [userAddress, tokenAddress, depositData], options)
     });
   }
 
@@ -84,7 +84,7 @@ export class RootChainManager {
       error: DepositError,
       info: { operation: 'prepareDeposit', mode: 'prepare', tokenAddress, method: 'depositFor' },
       run: () =>
-        this.#caller.prepareWrite('depositFor', [userAddress, tokenAddress, depositData], options)
+        this.caller.prepareWrite('depositFor', [userAddress, tokenAddress, depositData], options)
     });
   }
 
@@ -93,7 +93,7 @@ export class RootChainManager {
     return withOperation({
       error: ExitError,
       info: { operation: 'exit', mode: 'write', method: 'exit' },
-      run: () => this.#caller.write('exit', [exitPayload], options)
+      run: () => this.caller.write('exit', [exitPayload], options)
     });
   }
 
@@ -102,7 +102,7 @@ export class RootChainManager {
     return withOperation({
       error: ExitError,
       info: { operation: 'prepareExit', mode: 'prepare', method: 'exit' },
-      run: () => this.#caller.prepareWrite('exit', [exitPayload], options)
+      run: () => this.caller.prepareWrite('exit', [exitPayload], options)
     });
   }
 
@@ -111,7 +111,7 @@ export class RootChainManager {
     return withOperation({
       error: BridgeStatusError,
       info: { operation: 'isExitProcessed', mode: 'read', method: 'processedExits' },
-      run: () => this.#caller.read('processedExits', [exitHash])
+      run: () => this.caller.read('processedExits', [exitHash])
     });
   }
 }
