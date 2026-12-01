@@ -30,13 +30,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # This job installs and runs the newly published package, including its
-  # code. It holds no secret and no repository write permission and restores
-  # no cache, but that code controls the runner and can still use the job's
-  # read-only token and the Actions runtime token (artifact upload, cache
-  # writes). Nothing it produces, including the pull request body and
-  # changeset text, is trusted: the next job validates it down to file
-  # contents before the App token is minted.
+  # This job installs a newly published package without running its scripts,
+  # reads only JSON from it, and refuses a version whose npm provenance does
+  # not name the expected release workflow, so it runs no code from the
+  # package. It holds no secret and no repository write permission and
+  # restores no cache, but it does hold a read-only token and the Actions
+  # runtime token (artifact upload, cache writes), pnpm still parses the
+  # downloaded tarball, and the package's files are untrusted data. Nothing
+  # it produces, including the pull request body and changeset text, is
+  # trusted: the next job validates it down to file contents before the App
+  # token is minted.
   prepare:
     name: prepare
     runs-on: ubuntu-latest

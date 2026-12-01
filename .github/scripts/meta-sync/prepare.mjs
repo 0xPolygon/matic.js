@@ -6,10 +6,13 @@
  * Why it is a plain script and not workflow YAML: the same code runs on a
  * runner and on a laptop, so a bump can be rehearsed locally before the
  * workflow ever touches the repository. Why it does no git or network
- * writes: it runs package code (codegen imports the freshly installed
- * package) in a job that holds no secret and no repository write permission.
- * That code still controls the runner, so everything it produces is
- * untrusted data that `open-pr.cjs` validates again before committing it.
+ * writes: it runs in a job that holds no secret and no repository write
+ * permission, on a package that was published minutes ago. It runs none of
+ * that package's code: the install skips lifecycle scripts, codegen reads
+ * the package's JSON files, and the new version must carry npm provenance
+ * from the expected release workflow (see `checkProvenance`). The package's
+ * files are still untrusted data, so `open-pr.cjs` validates everything
+ * this script produces again before committing it.
  *
  * It MUTATES the tree it runs in. Run it in a throwaway worktree.
  */
@@ -89,6 +92,8 @@ const HELP = [
   'bump that touches nothing the SDK depends on is summarised but opens no pull request.',
   'Without --out the output goes to a new private directory under the system temp dir; the',
   'path is printed when the run finishes.',
+  'Before installing, the target version must carry npm provenance from the expected release',
+  'workflow; a dry run or --allow-downgrade does not skip that check.',
   'Mutates the working tree it runs in; run it in a throwaway worktree.',
   '',
   'Only these paths may change, anything else fails the run:',
@@ -165,6 +170,88 @@ export const readInstalledVersion = ({ lockText }) => {
   throw new Error(`${PACKAGE_DIR} does not depend on ${META} in pnpm-lock.yaml`);
 };
 
+// The one workflow allowed to publish `@polygonlabs/meta`. npm checked the signed
+// provenance attestation when it accepted the publish, so a version pushed
+// with a stolen token instead of this workflow has no such attestation. It
+// does not protect against a compromised default branch or release workflow:
+// those would produce a legitimately attested release.
+const EXPECTED_WORKFLOW = {
+  repository: 'https://github.com/0xPolygon/static',
+  path: '.github/workflows/npm-release-trigger.yml',
+  ref: 'refs/heads/master'
+};
+const SLSA_PREDICATE = 'https://slsa.dev/provenance/v1';
+
+const decodeStatement = ({ attestation, target }) => {
+  try {
+    const statement = JSON.parse(
+      Buffer.from(attestation.bundle.dsseEnvelope.payload, 'base64').toString('utf8')
+    );
+    if (statement === null || typeof statement !== 'object') throw new Error('not an object');
+    return statement;
+  } catch {
+    throw new Error(`The provenance attestation for ${META}@${target} is malformed`);
+  }
+};
+
+/**
+ * Throws unless `attestations` (the `attestations` array of the registry's
+ * attestations endpoint) holds an SLSA provenance statement for exactly this
+ * package version, built by the expected release workflow on the default
+ * branch. Pure: it reads the data it is given and nothing else.
+ */
+export const checkProvenance = ({ attestations, target }) => {
+  if (!Array.isArray(attestations) || attestations.length === 0) {
+    throw new Error(`${META}@${target} has no npm attestations`);
+  }
+  const attestation = attestations.find((a) => a?.predicateType === SLSA_PREDICATE);
+  if (!attestation) {
+    throw new Error(`${META}@${target} has no SLSA provenance attestation`);
+  }
+  const statement = decodeStatement({ attestation, target });
+  if (statement.predicateType !== SLSA_PREDICATE) {
+    throw new Error(`The provenance statement for ${META}@${target} is not SLSA provenance`);
+  }
+  const expectedSubject = `pkg:npm/${encodeURIComponent('@polygonlabs')}/meta@${target}`;
+  const names = Array.isArray(statement.subject) ? statement.subject.map((s) => s?.name) : [];
+  if (names.length !== 1 || names[0] !== expectedSubject) {
+    throw new Error(
+      `The provenance subject is ${JSON.stringify(names)}, expected [${JSON.stringify(expectedSubject)}]`
+    );
+  }
+  const workflow = statement.predicate?.buildDefinition?.externalParameters?.workflow;
+  if (workflow === null || typeof workflow !== 'object') {
+    throw new Error(`The provenance for ${META}@${target} names no build workflow`);
+  }
+  const problems = [];
+  for (const [key, expected] of Object.entries(EXPECTED_WORKFLOW)) {
+    if (workflow[key] !== expected) {
+      problems.push(
+        `workflow.${key} is ${JSON.stringify(workflow[key])}, expected ${JSON.stringify(expected)}`
+      );
+    }
+  }
+  for (const key of Object.keys(workflow)) {
+    if (!(key in EXPECTED_WORKFLOW)) problems.push(`workflow has unexpected field "${key}"`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `${META}@${target} was not built by the expected release workflow: ${problems.join('; ')}`
+    );
+  }
+};
+
+/** The attestations npm holds for one published version; 404 means none. */
+export const fetchAttestations = async ({ target, fetchImpl = fetch }) => {
+  const url = `${REGISTRY}/-/npm/v1/attestations/${META.replace('/', '%2f')}@${encodeURIComponent(target)}`;
+  const res = await fetchImpl(url);
+  if (res.status === 404) throw new Error(`${META}@${target} has no npm attestations`);
+  if (!res.ok)
+    throw new Error(`Attestation lookup for ${META}@${target} failed: HTTP ${res.status}`);
+  const body = await res.json();
+  return body?.attestations;
+};
+
 const registryUrl = (version) => `${REGISTRY}/${META}/${encodeURIComponent(version)}`;
 
 /** `latest` dist-tag version from the public registry (no credential). */
@@ -219,6 +306,35 @@ export const decideTarget = ({
     };
   }
   return { action: 'bump', target: latest };
+};
+
+/**
+ * Everything that must hold before the tree is touched: the named version
+ * exists, the decision to bump, and the target's provenance. The provenance
+ * check sits here, after the decision, so no input skips it: a dry run and an
+ * allowed downgrade fetch the same attestation as a scheduled run.
+ */
+export const resolveTarget = async ({
+  installed,
+  requested,
+  dryRun,
+  allowDowngrade,
+  fetchImpl = fetch
+}) => {
+  // A named version must exist before anything is changed, so a typo fails
+  // fast and leaves the tree untouched.
+  if (requested && !(await versionExists({ version: requested, fetchImpl }))) {
+    throw new Error(`${META}@${requested} does not exist on the npm registry`);
+  }
+  const latest = requested ? undefined : await fetchLatestVersion({ fetchImpl });
+  const decision = decideTarget({ installed, latest, requested, dryRun, allowDowngrade });
+  if (decision.action === 'bump') {
+    checkProvenance({
+      attestations: await fetchAttestations({ target: decision.target, fetchImpl }),
+      target: decision.target
+    });
+  }
+  return decision;
 };
 
 /**
@@ -542,15 +658,8 @@ const main = async () => {
   const installed = readInstalledVersion({
     lockText: readFileSync(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
   });
-  // A named version must exist before anything is changed, so a typo fails
-  // fast and leaves the tree untouched.
-  if (requested && !(await versionExists({ version: requested }))) {
-    throw new Error(`${META}@${requested} does not exist on the npm registry`);
-  }
-  const latest = requested ? undefined : await fetchLatestVersion();
-  const decision = decideTarget({
+  const decision = await resolveTarget({
     installed,
-    latest,
     requested,
     dryRun,
     allowDowngrade: args.allowDowngrade

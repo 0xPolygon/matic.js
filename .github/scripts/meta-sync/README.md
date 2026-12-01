@@ -8,16 +8,17 @@ whole bump instead and opens a draft pull request for a person to review.
 
 ## What runs where
 
-The work is split in two jobs. `prepare` runs a freshly published package's
-code, so it holds no secret and no repository write permission. That code
-still controls the runner and can use the job's read-only token and the
-Actions runtime token (artifact upload, cache writes), so everything it
-produces, including the pull request body and changeset text, is untrusted
+The work is split in two jobs. `prepare` handles a package that was published
+minutes ago, so it holds no secret and no repository write permission, and it
+runs none of that package's code (see "Trust boundary"). It still holds a
+read-only token and the Actions runtime token (artifact upload, cache writes),
+and the package's files are untrusted data, so everything it produces,
+including the pull request body and changeset text, is treated as untrusted
 and `open-pr` validates it before the App token is minted.
 
 - `prepare` has `contents: read`, no secret, no repository write permission
   and no restored cache. It runs `prepare.mjs`, which
-  installs the new meta release, regenerates the ABIs, diffs them with
+  checks the new meta release's provenance, installs it, regenerates the ABIs, diffs them with
   `packages/maticjs/scripts/abi-diff.mjs`, and writes an artifact: a manifest,
   the pull request body and the changed files. The artifact is uploaded with
   `include-hidden-files: true`; without it the `.changeset` file is silently
@@ -37,11 +38,31 @@ the default one) also lets the pull request start the normal checks.
 
 ## Trust boundary
 
-`prepare` runs a package that was published minutes ago, including its code
-(codegen imports the package's modules), so that code controls the runner.
-Everything `prepare` produces is therefore untrusted: its job outputs and
-every byte of the artifact (manifest, pull request body, files). `open-pr`
-holds the App token and treats all of that as hostile:
+`prepare` handles a package that was published minutes ago, and runs none of
+its code:
+
+- The install uses `--ignore-scripts`, so no lifecycle script runs.
+- Codegen (`generate-abis.ts`) reads the raw JSON the package ships under
+  `network/` and never `import()`s the package's JavaScript. A file without
+  an `abi` array fails the run.
+- Before installing, `prepare.mjs` asks the npm registry for the target
+  version's attestations and refuses the version unless the signed SLSA
+  provenance names the expected release workflow
+  (`0xPolygon/static`, `.github/workflows/npm-release-trigger.yml`, on
+  `refs/heads/master`) and this exact version. npm verified that signature
+  when it accepted the publish, so a version published with a stolen token,
+  outside that workflow, has no such attestation. It does not help if the
+  default branch or the release workflow itself is compromised: that would
+  produce a correctly attested release. The check reads JSON from the
+  registry and runs nothing, and it applies to dry runs and
+  `--allow-downgrade` too.
+
+What remains: the package's files are untrusted data, and pnpm itself still
+parses the downloaded tarball. The job also holds a read-only token and the
+Actions runtime token. So everything `prepare` produces is still treated as
+untrusted: its job outputs and every byte of the artifact (manifest, pull
+request body, files). `open-pr` holds the App token and treats all of that as
+hostile:
 
 - It checks out the commit the run started on, never a ref `prepare` named,
   so the scripts that validate the artifact are the ones that were reviewed.

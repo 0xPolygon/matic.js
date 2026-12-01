@@ -31,16 +31,26 @@
  * for a PoS contract of the same name. `RootChain` stays in `./abi` because
  * both bridges use it.
  *
+ * Why the ABIs are read as JSON and never `import()`ed: the `abi/*` modules
+ * are JavaScript, so importing them would execute whatever a freshly
+ * published release ships, in the meta sync job that runs this script. The
+ * same ABIs are published as plain JSON under `network/*` (each file is
+ * `{ "abi": [...] }`), which is data: parsing it runs nothing. The
+ * specifiers below stay the `abi/*` names because they are written into each
+ * generated file's header and checked elsewhere; the JSON path is derived
+ * from them.
+ *
  * Run: `pnpm run codegen`. Do not hand-edit anything under `src/abi/`.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { renderAbiFile } from './abi-file-format.mjs';
 
 // Local `<Name>ABI` binding → meta subpath module (each exports `abi`).
-const ABIS: Record<string, string> = {
+export const ABIS: Record<string, string> = {
   RootChainManager: '@polygonlabs/meta/abi/mainnet/v1/pos/RootChainManager',
   ChildERC20: '@polygonlabs/meta/abi/mainnet/v1/pos/ChildERC20',
   ChildERC721: '@polygonlabs/meta/abi/mainnet/v1/pos/ChildERC721',
@@ -61,7 +71,7 @@ const ABIS: Record<string, string> = {
 // and `ABI` suffix) → meta subpath module. Written under `src/abi/plasma/`,
 // each exported as `Plasma${file}ABI`. The file name is not always meta's own
 // name: meta's `ERC20PredicateBurnOnly` is the Plasma `ERC20Predicate`.
-const PLASMA_ABIS: Record<string, string> = {
+export const PLASMA_ABIS: Record<string, string> = {
   DepositManager: '@polygonlabs/meta/abi/mainnet/v1/plasma/DepositManager',
   WithdrawManager: '@polygonlabs/meta/abi/mainnet/v1/plasma/WithdrawManager',
   ExitNFT: '@polygonlabs/meta/abi/mainnet/v1/plasma/ExitNFT',
@@ -74,51 +84,94 @@ const PLASMA_ABIS: Record<string, string> = {
 const abiDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'abi');
 const plasmaAbiDir = join(abiDir, 'plasma');
 
-const loadAbi = async (specifier: string): Promise<readonly unknown[]> => {
-  const mod = (await import(specifier)) as { abi: readonly unknown[] };
-  return mod.abi;
+const ABI_SPECIFIER = /^@polygonlabs\/meta\/abi\/mainnet\/v1\/([^/]+)\/([^/]+)$/;
+
+/**
+ * `@polygonlabs/meta/abi/mainnet/v1/<group>/<Name>` (the JS module) →
+ * `@polygonlabs/meta/network/mainnet/v1/artifacts/<group>/<Name>.json` (the
+ * same ABI as data).
+ */
+export const metaJsonSpecifier = ({ specifier }: { specifier: string }): string => {
+  const match = ABI_SPECIFIER.exec(specifier);
+  if (!match) throw new Error(`Not a meta ABI specifier: ${specifier}`);
+  return `@polygonlabs/meta/network/mainnet/v1/artifacts/${match[1]}/${match[2]}.json`;
 };
 
-mkdirSync(plasmaAbiDir, { recursive: true });
+/**
+ * Reads an ABI from the package's JSON file. `resolveFrom` is where package
+ * resolution starts; only a test passes it, to point at a throwaway package.
+ */
+export const loadAbi = ({
+  specifier,
+  resolveFrom = import.meta.url
+}: {
+  specifier: string;
+  resolveFrom?: string;
+}): readonly unknown[] => {
+  const file = createRequire(resolveFrom).resolve(metaJsonSpecifier({ specifier }));
+  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('abi' in parsed) ||
+    !Array.isArray(parsed.abi)
+  ) {
+    throw new Error(`${file} has no abi array`);
+  }
+  return parsed.abi;
+};
 
-const indexLines: string[] = [];
+const generate = (): void => {
+  mkdirSync(plasmaAbiDir, { recursive: true });
 
-for (const [name, specifier] of Object.entries(ABIS)) {
+  const indexLines: string[] = [];
+
+  for (const [name, specifier] of Object.entries(ABIS)) {
+    writeFileSync(
+      join(abiDir, `${name}.ts`),
+      renderAbiFile({ specifier, name, abi: loadAbi({ specifier }) })
+    );
+    indexLines.push(`export { ${name}ABI } from './${name}.js';`);
+  }
+
   writeFileSync(
-    join(abiDir, `${name}.ts`),
-    renderAbiFile({ specifier, name, abi: await loadAbi(specifier) })
+    join(abiDir, 'index.ts'),
+    `// GENERATED — DO NOT EDIT. Regenerate with \`pnpm run codegen\`.\n` +
+      `// Barrel for the contract ABIs sourced from \`@polygonlabs/meta\` at\n` +
+      `// build time and exposed publicly at \`@polygonlabs/maticjs/abi\`.\n\n` +
+      `${indexLines.join('\n')}\n`
   );
-  indexLines.push(`export { ${name}ABI } from './${name}.js';`);
-}
 
-writeFileSync(
-  join(abiDir, 'index.ts'),
-  `// GENERATED — DO NOT EDIT. Regenerate with \`pnpm run codegen\`.\n` +
-    `// Barrel for the contract ABIs sourced from \`@polygonlabs/meta\` at\n` +
-    `// build time and exposed publicly at \`@polygonlabs/maticjs/abi\`.\n\n` +
-    `${indexLines.join('\n')}\n`
-);
+  const plasmaIndexLines: string[] = [];
 
-const plasmaIndexLines: string[] = [];
+  for (const [file, specifier] of Object.entries(PLASMA_ABIS)) {
+    const binding = `Plasma${file}ABI`;
+    writeFileSync(
+      join(plasmaAbiDir, `${file}.ts`),
+      renderAbiFile({ specifier, name: `Plasma${file}`, abi: loadAbi({ specifier }) })
+    );
+    plasmaIndexLines.push(`export { ${binding} } from './${file}.js';`);
+  }
 
-for (const [file, specifier] of Object.entries(PLASMA_ABIS)) {
-  const binding = `Plasma${file}ABI`;
   writeFileSync(
-    join(plasmaAbiDir, `${file}.ts`),
-    renderAbiFile({ specifier, name: `Plasma${file}`, abi: await loadAbi(specifier) })
+    join(plasmaAbiDir, 'index.ts'),
+    `// GENERATED — DO NOT EDIT. Regenerate with \`pnpm run codegen\`.\n` +
+      `// Barrel for the Plasma-bridge contract ABIs sourced from \`@polygonlabs/meta\`\n` +
+      `// at build time and exposed publicly at \`@polygonlabs/maticjs/plasma/abi\`.\n\n` +
+      `${plasmaIndexLines.join('\n')}\n`
   );
-  plasmaIndexLines.push(`export { ${binding} } from './${file}.js';`);
+
+  console.log(
+    `Generated ${Object.keys(ABIS).length} ABI modules into src/abi/ and ` +
+      `${Object.keys(PLASMA_ABIS).length} into src/abi/plasma/ from @polygonlabs/meta.`
+  );
+};
+
+// Only run when executed as a script, so a test can import the loader without
+// regenerating the tree.
+if (
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  generate();
 }
-
-writeFileSync(
-  join(plasmaAbiDir, 'index.ts'),
-  `// GENERATED — DO NOT EDIT. Regenerate with \`pnpm run codegen\`.\n` +
-    `// Barrel for the Plasma-bridge contract ABIs sourced from \`@polygonlabs/meta\`\n` +
-    `// at build time and exposed publicly at \`@polygonlabs/maticjs/plasma/abi\`.\n\n` +
-    `${plasmaIndexLines.join('\n')}\n`
-);
-
-console.log(
-  `Generated ${Object.keys(ABIS).length} ABI modules into src/abi/ and ` +
-    `${Object.keys(PLASMA_ABIS).length} into src/abi/plasma/ from @polygonlabs/meta.`
-);

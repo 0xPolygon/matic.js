@@ -1,0 +1,22 @@
+{
+  "attestations": [
+    {
+      "predicateType": "https://github.com/npm/attestation/tree/main/specs/publish/v0.1",
+      "bundle": {
+        "dsseEnvelope": {
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjAuMSIsInN1YmplY3QiOlt7Im5hbWUiOiJwa2c6bnBtLyU0MHBvbHlnb25sYWJzL21ldGFAMS4yLjEiLCJkaWdlc3QiOnsic2hhNTEyIjoiNDE1NzBjMTNlNTBkMGZkM2JhOTc3ZjM3ODAwNGQ4MDM2ODdiNDEwNThiMTM5MzM2ZGFkN2ZjYzZlYmY3YzY4MDk4NjcyZjljNGEyNWM5ODg1Y2MwY2YwMWNjNDJhYWZmNmI3NjcxZGFjMGE0NjRkOGFiZTkxODk0ZDFmNmFjNWMifX1dLCJwcmVkaWNhdGVUeXBlIjoiaHR0cHM6Ly9naXRodWIuY29tL25wbS9hdHRlc3RhdGlvbi90cmVlL21haW4vc3BlY3MvcHVibGlzaC92MC4xIiwicHJlZGljYXRlIjp7Im5hbWUiOiJAcG9seWdvbmxhYnMvbWV0YSIsInZlcnNpb24iOiIxLjIuMSIsInJlZ2lzdHJ5IjoiaHR0cHM6Ly9yZWdpc3RyeS5ucG1qcy5vcmcifX0=",
+          "payloadType": "application/vnd.in-toto+json"
+        }
+      }
+    },
+    {
+      "predicateType": "https://slsa.dev/provenance/v1",
+      "bundle": {
+        "dsseEnvelope": {
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoicGtnOm5wbS8lNDBwb2x5Z29ubGFicy9tZXRhQDEuMi4xIiwiZGlnZXN0Ijp7InNoYTUxMiI6IjQxNTcwYzEzZTUwZDBmZDNiYTk3N2YzNzgwMDRkODAzNjg3YjQxMDU4YjEzOTMzNmRhZDdmY2M2ZWJmN2M2ODA5ODY3MmY5YzRhMjVjOTg4NWNjMGNmMDFjYzQyYWFmZjZiNzY3MWRhYzBhNDY0ZDhhYmU5MTg5NGQxZjZhYzVjIn19XSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vc2xzYS5kZXYvcHJvdmVuYW5jZS92MSIsInByZWRpY2F0ZSI6eyJidWlsZERlZmluaXRpb24iOnsiYnVpbGRUeXBlIjoiaHR0cHM6Ly9zbHNhLWZyYW1ld29yay5naXRodWIuaW8vZ2l0aHViLWFjdGlvbnMtYnVpbGR0eXBlcy93b3JrZmxvdy92MSIsImV4dGVybmFsUGFyYW1ldGVycyI6eyJ3b3JrZmxvdyI6eyJyZWYiOiJyZWZzL2hlYWRzL21hc3RlciIsInJlcG9zaXRvcnkiOiJodHRwczovL2dpdGh1Yi5jb20vMHhQb2x5Z29uL3N0YXRpYyIsInBhdGgiOiIuZ2l0aHViL3dvcmtmbG93cy9ucG0tcmVsZWFzZS10cmlnZ2VyLnltbCJ9fSwiaW50ZXJuYWxQYXJhbWV0ZXJzIjp7ImdpdGh1YiI6eyJldmVudF9uYW1lIjoicHVzaCIsInJlcG9zaXRvcnlfaWQiOiIyMzIyNTc2NDQiLCJyZXBvc2l0b3J5X293bmVyX2lkIjoiNjYzMDkwNjgifX0sInJlc29sdmVkRGVwZW5kZW5jaWVzIjpbeyJ1cmkiOiJnaXQraHR0cHM6Ly9naXRodWIuY29tLzB4UG9seWdvbi9zdGF0aWNAcmVmcy9oZWFkcy9tYXN0ZXIiLCJkaWdlc3QiOnsiZ2l0Q29tbWl0IjoiNGRhMDUwZWNkZWJiMmM5NjNmNWJkYzlhZjcyYjIwNmI3MzcwOWMzZiJ9fV19LCJydW5EZXRhaWxzIjp7ImJ1aWxkZXIiOnsiaWQiOiJodHRwczovL2dpdGh1Yi5jb20vYWN0aW9ucy9ydW5uZXIvZ2l0aHViLWhvc3RlZCJ9LCJtZXRhZGF0YSI6eyJpbnZvY2F0aW9uSWQiOiJodHRwczovL2dpdGh1Yi5jb20vMHhQb2x5Z29uL3N0YXRpYy9hY3Rpb25zL3J1bnMvNDQxMTcwNDM3MjcvYXR0ZW1wdHMvMSJ9fX19",
+          "payloadType": "application/vnd.in-toto+json"
+        }
+      }
+    }
+  ]
+}
