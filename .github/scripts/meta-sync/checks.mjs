@@ -550,7 +550,7 @@ export const checkProvenance = ({ attestations, target, integrity }) => {
 
 /** The attestations npm holds for one published version; 404 means none. */
 export const fetchAttestations = async ({ target, fetchImpl = fetch }) => {
-  const url = `${REGISTRY}/-/npm/v1/attestations/${META.replace('/', '%2f')}@${encodeURIComponent(target)}`;
+  const url = `${REGISTRY}/-/npm/v1/attestations/${META.replaceAll('/', '%2f')}@${encodeURIComponent(target)}`;
   const res = await fetchImpl(url);
   if (res.status === 404) throw new Error(`${META}@${target} has no npm attestations`);
   if (!res.ok)

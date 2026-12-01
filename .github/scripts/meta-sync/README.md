@@ -105,17 +105,17 @@ hostile:
   Solidity identifier or type grammar and is written inside backticks; a value
   that does not match fails the run rather than being escaped.
 
-The `meta-sync` environment adds a human gate. Only `open-pr` names it, so the
-App secrets live there and are invisible to `prepare` and to any other job.
-It is configured to deploy from `master` only, with a required reviewer, so
-every run that would open a pull request waits for an approval, and a
-`workflow_dispatch` from any other branch cannot reach the App at all.
+Only `open-pr` names the `meta-sync` environment, so the App secrets live
+there and are invisible to `prepare` and to any other job. The environment
+deploys from `master` only, so a `workflow_dispatch` from any other branch
+cannot reach the App at all. `open-pr` runs without a manual approval: the
+person in the loop is the reviewer of the draft pull request it opens, which
+merges only through the repository's normal review.
 
 To prove it after merge, dispatch the workflow from `master` with `dry_run`
-and `open_when=any`: the `open-pr` job should wait for approval, and after it
-the dry-run branch and draft pull request should appear. Dispatching the same
-workflow from another branch should leave `open-pr` blocked by the branch
-rule.
+and `open_when=any`: the dry-run branch and draft pull request should appear.
+Dispatching the same workflow from another branch should leave `open-pr`
+blocked by the branch rule.
 
 ## When a bump opens a pull request
 

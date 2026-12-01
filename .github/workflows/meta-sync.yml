@@ -80,10 +80,11 @@ jobs:
   # the artifact or `prepare` chose: it checks out this run's own commit,
   # requires the artifact to be built on that commit and on the live head of
   # the default branch, validates every file's contents, checks the release
-  # provenance, and only then calls the API to write. It names the `meta-sync` environment because environment secrets
-  # reach only a job that names one: that gates the App on the environment's
-  # branch rule and required reviewer. A day with nothing new, or a bump
-  # nothing in the SDK depends on, never reaches it.
+  # provenance, and only then calls the API to write. It names the
+  # `meta-sync` environment because environment secrets reach only a job that
+  # names one, and that environment deploys from master only. What it opens is
+  # a draft pull request that merges only through normal review. A day with
+  # nothing new, or a bump nothing in the SDK depends on, never reaches it.
   open-pr:
     name: open-pr
     needs: prepare
