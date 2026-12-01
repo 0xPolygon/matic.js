@@ -6,11 +6,14 @@
  * "removed", "changed" or "format only" gets a fixture item that flips the
  * result if the rule is broken.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
+
+import { renderAbiFile } from '../../scripts/abi-file-format.mjs';
 
 // The script is plain ESM JavaScript with no declaration file, so the shapes
 // the tests rely on are stated here and checked at the import boundary.
@@ -65,10 +68,119 @@ const {
 }: AbiDiffModule = await import(scriptUrl);
 
 const fixtures = fileURLToPath(new URL('../fixtures/abi-diff/', import.meta.url));
-const beforeDir = join(fixtures, 'before');
-const afterDir = join(fixtures, 'after');
 const srcDir = join(fixtures, 'src');
 const realAbiDir = fileURLToPath(new URL('../../src/abi/', import.meta.url));
+
+// The generated files are written per run, not committed: Prettier would
+// reformat a committed copy, and the format is the generator's own.
+const fn = ({
+  name,
+  inputs = [],
+  outputs = [],
+  stateMutability = 'nonpayable'
+}: {
+  name: string;
+  inputs?: unknown[];
+  outputs?: unknown[];
+  stateMutability?: string;
+}) => ({ type: 'function', name, inputs, outputs, stateMutability });
+const BEFORE: unknown[] = [
+  fn({ name: 'stable', inputs: [{ name: 'a', type: 'uint256', internalType: 'uint256' }] }),
+  fn({ name: 'removedFn', inputs: [{ name: 'id', type: 'uint256' }] }),
+  fn({ name: 'outputChanged', outputs: [{ name: '', type: 'uint256' }], stateMutability: 'view' }),
+  fn({ name: 'mutabilityChanged', stateMutability: 'view' }),
+  {
+    constant: true,
+    inputs: [{ name: 'who', type: 'address' }],
+    name: 'legacyForm',
+    outputs: [{ name: '', type: 'uint256' }],
+    payable: false,
+    type: 'function'
+  },
+  fn({ name: 'over', inputs: [{ name: 'a', type: 'uint256' }] }),
+  fn({ name: 'over', inputs: [{ name: 'a', type: 'address' }] }),
+  fn({
+    name: 'batch',
+    inputs: [
+      {
+        name: 'xs',
+        type: 'tuple[]',
+        components: [
+          { name: 'who', type: 'address' },
+          { name: 'amount', type: 'uint256' }
+        ]
+      }
+    ]
+  }),
+  {
+    type: 'event',
+    name: 'Moved',
+    inputs: [
+      { name: 'from', type: 'address', indexed: true },
+      { name: 'to', type: 'address', indexed: false }
+    ],
+    anonymous: false
+  },
+  {
+    type: 'event',
+    name: 'Gone',
+    inputs: [{ name: 'value', type: 'uint256', indexed: false }],
+    anonymous: false
+  }
+];
+const AFTER: unknown[] = [
+  fn({ name: 'stable', inputs: [{ name: 'a', type: 'uint256', internalType: 'uint256' }] }),
+  fn({ name: 'addedFn', inputs: [{ name: 'who', type: 'address' }] }),
+  fn({ name: 'outputChanged', outputs: [{ name: '', type: 'bytes32' }], stateMutability: 'view' }),
+  fn({ name: 'mutabilityChanged' }),
+  // Only the format moved: the legacy keys became stateMutability, and
+  // internalType was added.
+  fn({
+    name: 'legacyForm',
+    inputs: [{ name: 'who', type: 'address', internalType: 'address' }],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view'
+  }),
+  fn({ name: 'over', inputs: [{ name: 'a', type: 'uint256' }] }),
+  // Only the tuple component names moved.
+  fn({
+    name: 'batch',
+    inputs: [
+      {
+        name: 'xs',
+        type: 'tuple[]',
+        components: [
+          { name: 'account', type: 'address' },
+          { name: 'value', type: 'uint256' }
+        ]
+      }
+    ]
+  }),
+  {
+    type: 'event',
+    name: 'Moved',
+    inputs: [
+      { name: 'from', type: 'address', indexed: true },
+      { name: 'to', type: 'address', indexed: true }
+    ],
+    anonymous: false
+  }
+];
+
+const generated = mkdtempSync(join(tmpdir(), 'abi-diff-sample-'));
+const writeSample = ({ dir, abi }: { dir: string; abi: unknown[] }) => {
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, 'Sample.ts'),
+    renderAbiFile({ specifier: 'fixture/Sample', name: 'Sample', abi })
+  );
+  return dir;
+};
+const beforeDir = writeSample({ dir: join(generated, 'before'), abi: BEFORE });
+const afterDir = writeSample({ dir: join(generated, 'after'), abi: AFTER });
+afterAll(() => {
+  rmSync(generated, { recursive: true, force: true });
+});
 
 const GONE_TOPIC = '0x4c3cfc0ee5e9c83401c795a837391f599fcd18e8c647b1d179cdfc8166d9d69f';
 
@@ -145,10 +257,12 @@ describe('diffAbis', () => {
     ]);
   });
 
-  it('reports output, mutability and indexed-flag changes as changed', async () => {
+  it('reports output, mutability, indexed-flag and tuple component name changes as changed', async () => {
     const { contract } = await sample();
+    // batch differs only by the names of its tuple components.
     expect(signatures(contract.changed)).to.deep.equal([
       'Moved(address,address)',
+      'batch((address,uint256)[])',
       'mutabilityChanged()',
       'outputChanged()'
     ]);
@@ -156,8 +270,8 @@ describe('diffAbis', () => {
 
   it('counts reformatted but semantically equal items as format only', async () => {
     const { contract } = await sample();
-    // legacyForm (legacy keys, renamed parameter) and batch (renamed tuple fields).
-    expect(contract.formatOnly).to.equal(2);
+    // legacyForm: legacy keys on one side, stateMutability and internalType on the other.
+    expect(contract.formatOnly).to.equal(1);
     expect(signatures(contract.changed)).to.not.include('legacyForm(address)');
   });
 
@@ -165,6 +279,68 @@ describe('diffAbis', () => {
     const { diff } = await sample();
     expect(diff.onlyBefore).to.deep.equal([]);
     expect(diff.onlyAfter).to.deep.equal([]);
+  });
+
+  describe('on generated files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'abi-diff-'));
+    afterAll(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const f = (name: string, outputs: unknown[] = []) => ({
+      type: 'function',
+      name,
+      inputs: [{ name: 'a', type: 'address' }],
+      outputs,
+      stateMutability: 'view'
+    });
+    const stage = ({ label, abi }: { label: string; abi: unknown[] }) => {
+      const staged = join(dir, label);
+      mkdirSync(staged);
+      writeFileSync(
+        join(staged, 'Sample.ts'),
+        renderAbiFile({ specifier: 'fixture/Sample', name: 'Sample', abi })
+      );
+      return staged;
+    };
+
+    it('refuses an ABI that holds one item twice, in either directory', async () => {
+      const clean = stage({
+        label: 'clean',
+        abi: [f('balanceOf', [{ name: '', type: 'uint256' }])]
+      });
+      const doubled = stage({
+        label: 'doubled',
+        abi: [
+          f('balanceOf', [{ name: '', type: 'bool' }]),
+          f('balanceOf', [{ name: '', type: 'uint256' }])
+        ]
+      });
+      for (const [beforeDir, afterDir] of [
+        [clean, doubled],
+        [doubled, clean]
+      ]) {
+        let failure: unknown;
+        await diffAbis({ beforeDir: beforeDir ?? '', afterDir: afterDir ?? '' }).catch(
+          (err: unknown) => {
+            failure = err;
+          }
+        );
+        expect(String(failure)).to.match(/function balanceOf\(address\)`? more than once/);
+      }
+    });
+
+    it('reads a generated file as data and refuses one with a trailing statement', async () => {
+      const staged = stage({ label: 'trailing', abi: [f('balanceOf')] });
+      const file = join(staged, 'Sample.ts');
+      const text = renderAbiFile({ specifier: 'fixture/Sample', name: 'Sample', abi: [f('x')] });
+      writeFileSync(file, `${text}globalThis.abiDiffFileRan = true;\n`);
+      let failure: unknown;
+      await diffAbis({ beforeDir: staged, afterDir: staged }).catch((err: unknown) => {
+        failure = err;
+      });
+      expect(String(failure)).to.match(/footer does not match/);
+      expect(Reflect.get(globalThis, 'abiDiffFileRan')).to.equal(undefined);
+    });
   });
 
   it('finds the 14 vendored contracts and no difference against itself', async () => {
@@ -268,7 +444,7 @@ describe('renderMarkdown', () => {
 
   it('renders the contract table row and the item lists', async () => {
     const md = await render(new Set());
-    expect(md).to.include('| Sample | 1 | 3 | 3 | 2 |');
+    expect(md).to.include('| Sample | 1 | 3 | 4 | 1 |');
     expect(md).to.include('- `function removedFn(uint256)` `0xd7b021fe`');
     expect(md).to.include('0 other contracts are unchanged.');
   });

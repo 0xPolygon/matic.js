@@ -8,6 +8,7 @@
  * ABIs, cut down to the items that moved plus one that only changed format.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,11 +88,7 @@ const real: Record<'StakeManager' | 'StateReceiver', { base: unknown[]; new: unk
     )
   );
 
-// Inside the package, not the system temp dir: abi-diff.mjs imports the files
-// it diffs, and the test runner only loads modules from under its root.
-const scratch = mkdtempSync(
-  join(fileURLToPath(new URL('../fixtures/meta-sync/', import.meta.url)), 'scratch-')
-);
+const scratch = mkdtempSync(join(tmpdir(), 'meta-sync-render-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('summarizeAbiChange on the real 1.1.1 -> 1.2.1 shapes', () => {
@@ -236,14 +233,14 @@ describe('summarizeAbiChange classification', () => {
     ]);
   });
 
-  it('counts key order, parameter names, internalType and legacy keys as format only', () => {
+  it('counts key order, internalType and legacy keys as format only', () => {
     const summary = change({
       before: [f],
       after: [
         {
           stateMutability: 'nonpayable',
-          outputs: [{ type: 'bool' }],
-          inputs: [{ type: 'uint256', name: 'renamed' }],
+          outputs: [{ type: 'bool', name: '', internalType: 'bool' }],
+          inputs: [{ type: 'uint256', name: 'a', internalType: 'uint256' }],
           name: 'f',
           type: 'function',
           payable: false
@@ -251,6 +248,52 @@ describe('summarizeAbiChange classification', () => {
       ]
     });
     expect(summary).to.deep.equal({ added: [], removed: [], changed: [], formatOnly: 1 });
+  });
+
+  it('reports a renamed parameter, event parameter or tuple component as changed', () => {
+    const tuple = (names: [string, string]) => ({
+      name: 't',
+      type: 'tuple',
+      components: [param('address', names[0]), param('uint8', names[1])]
+    });
+    const event = (name: string) => ({
+      type: 'event',
+      name: 'E',
+      inputs: [{ ...param('address', name), indexed: true }],
+      anonymous: false
+    });
+    const nested = (name: string) =>
+      fn({
+        name: 'n',
+        inputs: [{ name: 'outer', type: 'tuple[]', components: [tuple(['a', name])] }]
+      });
+    const cases: [string, unknown, unknown, string][] = [
+      [
+        'an input',
+        f,
+        fn({ name: 'f', inputs: [param('uint256', 'b')], outputs: [param('bool')] }),
+        'function f(uint256)'
+      ],
+      [
+        'an output',
+        f,
+        fn({ name: 'f', inputs: [param('uint256', 'a')], outputs: [param('bool', 'ok')] }),
+        'function f(uint256)'
+      ],
+      ['an event parameter', event('who'), event('account'), 'event E(address)'],
+      [
+        'a tuple component',
+        fn({ name: 'g', inputs: [tuple(['x', 'y'])] }),
+        fn({ name: 'g', inputs: [tuple(['x', 'z'])] }),
+        'function g((address,uint8))'
+      ],
+      ['a nested tuple component', nested('y'), nested('z'), 'function n(((address,uint8))[])']
+    ];
+    for (const [what, before, after, signature] of cases) {
+      const summary = change({ before: [before], after: [after] });
+      expect(signatures(summary.changed), what).to.deep.equal([signature]);
+      expect(summary.formatOnly, what).to.equal(0);
+    }
   });
 
   it('reads the legacy constant and payable keys as mutability', () => {
@@ -270,12 +313,22 @@ describe('summarizeAbiChange classification', () => {
       fn({ name: 'gone' }),
       fn({ name: 'moved', outputs: [param('bool')] }),
       fn({ name: 'same', inputs: [param('uint256', 'x')] }),
+      fn({
+        name: 'comp',
+        inputs: [{ name: 't', type: 'tuple', components: [param('uint8', 'p')] }]
+      }),
+      { type: 'event', name: 'E', inputs: [{ ...param('address', 'who'), indexed: true }] },
       { type: 'constructor', inputs: [param('address')], stateMutability: 'nonpayable' }
     ];
     const after = [
       f,
       fn({ name: 'moved', outputs: [param('uint8')] }),
       fn({ name: 'same', inputs: [param('uint256', 'y')] }),
+      fn({
+        name: 'comp',
+        inputs: [{ name: 't', type: 'tuple', components: [param('uint8', 'q')] }]
+      }),
+      { type: 'event', name: 'E', inputs: [{ ...param('address', 'account'), indexed: true }] },
       fn({ name: 'fresh', inputs: [tuple] }),
       { type: 'constructor', inputs: [param('address')], stateMutability: 'payable' }
     ];
@@ -295,7 +348,9 @@ describe('summarizeAbiChange classification', () => {
     expect(ours.removed).to.deep.equal(pick(oracle?.removed));
     expect(ours.changed).to.deep.equal(pick(oracle?.changed));
     expect(ours.formatOnly).to.equal(oracle?.formatOnly);
-    expect(ours.changed.length).to.be.greaterThan(1);
+    // moved, same (renamed input), comp (renamed component), E (renamed event
+    // parameter) and the constructor.
+    expect(ours.changed).to.have.length(5);
   });
 });
 
@@ -422,6 +477,20 @@ describe('what may reach the pull request', () => {
     expect(() =>
       change({ before: [], after: [{ type: '@everyone', name: 'f', inputs: [] }] })
     ).to.throw(/type outside/);
+  });
+  it('refuses an ABI that holds one item twice, in the base file and in the new one', () => {
+    const balanceOf = (output: string) =>
+      fn({ name: 'balanceOf', inputs: [param('address', 'a')], outputs: [param(output)] });
+    const doubled = [balanceOf('bool'), balanceOf('uint256')];
+    const single = [balanceOf('uint256')];
+    expect(() => change({ before: single, after: doubled })).to.throw(
+      /function balanceOf\(address\)`? more than once/
+    );
+    expect(() => change({ before: doubled, after: single })).to.throw(/more than once/);
+    const constructor = { type: 'constructor', inputs: [], stateMutability: 'nonpayable' };
+    expect(() => change({ before: [], after: [constructor, constructor] })).to.throw(
+      /more than once/
+    );
   });
   it('refuses a signature too long to list', () => {
     const inputs = Array.from({ length: 60 }, () => param('uint256'));

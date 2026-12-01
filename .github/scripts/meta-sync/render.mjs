@@ -27,7 +27,8 @@ const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
 const BUMPS = ['empty', 'patch', 'minor'];
 
 // Solidity identifiers; real ABIs use nothing outside this.
-const NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const IDENTIFIER = '[A-Za-z_$][A-Za-z0-9_$]*';
+const NAME = new RegExp(`^${IDENTIFIER}$`);
 const MAX_NAME = 128;
 const MAX_SIGNATURE = 400;
 const MAX_PARAMS = 128;
@@ -43,6 +44,10 @@ const MAX_BODY = 60000;
 const fail = (message) => {
   throw new Error(message);
 };
+
+/** A Solidity identifier of at most 128 characters, the only shape a name may take. */
+export const isIdentifier = ({ value }) =>
+  typeof value === 'string' && value.length <= MAX_NAME && NAME.test(value);
 
 const isSolidityInteger = ({ bits }) => bits >= 8 && bits <= 256 && bits % 8 === 0;
 
@@ -65,12 +70,28 @@ const isElementary = ({ base }) => {
   return false;
 };
 
+const ARRAY_SUFFIXES = /^(.*?)((?:\[[0-9]{0,6}\])*)$/;
+const QUALIFIED = new RegExp(`^(?:contract|struct|enum) ${IDENTIFIER}(?:\\.${IDENTIFIER})?$`);
+
+/**
+ * Whether a parameter's `internalType` has the shape the compiler writes: an
+ * elementary type, `address payable`, or `contract`, `struct` or `enum` and a
+ * (once-qualified) name, each with array suffixes. Free text fails.
+ */
+export const isInternalType = ({ value }) => {
+  if (typeof value !== 'string' || value.length > 2 * MAX_NAME + 16) return false;
+  const match = ARRAY_SUFFIXES.exec(value);
+  if (!match) return false;
+  const [, base] = match;
+  return base === 'address payable' || isElementary({ base }) || QUALIFIED.test(base);
+};
+
 /**
  * The canonical type of one ABI parameter, as abi-diff writes it
  * (`tuple[2][]` becomes `(t1,t2)[2][]`), or a thrown error when the
  * parameter is not a well-formed Solidity type.
  */
-const canonicalType = ({ param, depth = 0 }) => {
+export const canonicalType = ({ param, depth = 0 }) => {
   if (param === null || typeof param !== 'object' || Array.isArray(param)) {
     fail('An ABI parameter is not an object');
   }
@@ -88,7 +109,7 @@ const canonicalType = ({ param, depth = 0 }) => {
   return type;
 };
 
-const typeList = ({ params, depth = 0, required = false }) => {
+export const typeList = ({ params, depth = 0, required = false }) => {
   if (params === undefined && !required) return '';
   if (!Array.isArray(params)) fail('An ABI parameter list is not an array');
   if (params.length > MAX_PARAMS) fail('An ABI parameter list is too long');
@@ -105,12 +126,22 @@ const mutabilityOf = ({ item }) => {
   return 'nonpayable';
 };
 
+// Parameter and tuple-component names, nested the way the components are.
+// They are part of the meaning, not format: viem and ethers key decoded
+// events, outputs and tuples by them, so a rename breaks a consumer who reads
+// a value by name. Call it only on parameters that `typeList` has validated.
+const nameTree = ({ params }) =>
+  (params ?? []).map((p) =>
+    p.type.startsWith('tuple') ? [p.name ?? '', nameTree({ params: p.components })] : (p.name ?? '')
+  );
+
 /**
  * Identity and semantic form of one ABI item, keyed the way abi-diff keys
  * it: the type, name and canonical input types for functions, events and
  * errors, the bare type for constructor, fallback and receive. `semantic`
- * leaves out names, `internalType`, key order and the legacy
- * `constant`/`payable` keys, so a reformat is not a change.
+ * adds what a consumer can observe (outputs, mutability, indexed flags,
+ * parameter and component names) and leaves out `internalType`, key order
+ * and the legacy `constant`/`payable` keys, so a reformat is not a change.
  */
 const describeItem = ({ item }) => {
   const { type } = item;
@@ -125,7 +156,8 @@ const describeItem = ({ item }) => {
       semantic = {
         inputs: typeList({ params: item.inputs }),
         outputs: typeList({ params: item.outputs }),
-        stateMutability: mutabilityOf({ item })
+        stateMutability: mutabilityOf({ item }),
+        names: [nameTree({ params: item.inputs }), nameTree({ params: item.outputs })]
       };
     } else if (type === 'event') {
       semantic = {
@@ -133,10 +165,14 @@ const describeItem = ({ item }) => {
           type: canonicalType({ param: p }),
           indexed: !!p.indexed
         })),
-        anonymous: !!item.anonymous
+        anonymous: !!item.anonymous,
+        names: nameTree({ params: item.inputs })
       };
     } else {
-      semantic = { inputs: typeList({ params: item.inputs }) };
+      semantic = {
+        inputs: typeList({ params: item.inputs }),
+        names: nameTree({ params: item.inputs })
+      };
     }
     return {
       key: `${type} ${signature}`,
@@ -150,7 +186,11 @@ const describeItem = ({ item }) => {
       'An ABI item has a type outside function, event, error, constructor, fallback and receive'
     );
   const inputs = typeList({ params: item.inputs });
-  const semantic = { inputs, stateMutability: mutabilityOf({ item }) };
+  const semantic = {
+    inputs,
+    stateMutability: mutabilityOf({ item }),
+    names: nameTree({ params: item.inputs })
+  };
   return {
     key: type,
     kind: type,
@@ -159,11 +199,18 @@ const describeItem = ({ item }) => {
   };
 };
 
-const describeAll = ({ abi }) => {
+/**
+ * Every item of an ABI under its key. Two items with one key are refused:
+ * a map would keep the last and drop the other, so a second `balanceOf(address)`
+ * that returns another type could hide behind the first and the comparison
+ * would report no change.
+ */
+export const describeAll = ({ abi }) => {
   const index = new Map();
   for (const item of abi) {
     const described = describeItem({ item });
     if (described.signature.length > MAX_SIGNATURE) fail('An ABI signature is too long to render');
+    if (index.has(described.key)) fail(`An ABI holds the item \`${described.key}\` more than once`);
     index.set(described.key, { ...described, json: JSON.stringify(item) });
   }
   return index;
@@ -177,8 +224,8 @@ const publicItem = ({ kind, signature }) => ({ kind, signature });
 /**
  * What one changed ABI file does to the callable surface: items added,
  * removed or changed (same signature, different outputs, mutability,
- * indexed flags or anonymous flag), and a count of items that differ only
- * in format. Both texts must be generated ABI files; the new one has
+ * indexed flags, anonymous flag or a parameter or component name), and a
+ * count of items that differ only in format. Both texts must be generated ABI files; the new one has
  * already passed the file checks, and every name and type in both is
  * validated here before any of it can be rendered.
  */

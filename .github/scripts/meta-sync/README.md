@@ -13,13 +13,14 @@ minutes ago, so it holds no secret and no repository write permission, and it
 runs none of that package's code (see "Trust boundary"). It still holds a
 read-only token and the Actions runtime token (artifact upload, cache writes),
 and the package's files are untrusted data, so everything it produces is
-treated as untrusted and `open-pr` validates it before the App token is
-minted. The pull request body and the changeset text are not taken from it at
+treated as untrusted and `open-pr` validates it before its first write. The
+pull request body and the changeset text are not taken from it at
 all: `open-pr` renders them itself from validated data.
 
 - `prepare` has `contents: read`, no secret, no repository write permission
   and no restored cache. It runs `prepare.mjs`, which
-  checks the new meta release's provenance, installs it, regenerates the ABIs, diffs them with
+  checks the new meta release's provenance, installs it (the lockfile's integrity
+  must be the attested tarball), regenerates the ABIs, diffs them with
   `packages/maticjs/scripts/abi-diff.mjs`, and writes an artifact: a manifest,
   a pull request body (for reading locally; `open-pr` never reads it) and the
   changed files. The artifact is uploaded with
@@ -28,7 +29,8 @@ all: `open-pr` renders them itself from validated data.
 - `open-pr` runs only when `prepare` found a bump (`changed=true`) that is
   also relevant, or when `open_when=any` (see below). It
   installs nothing, mints the App token last, and runs `open-pr.cjs`, which
-  makes API calls only, from the checkout of the workflow run's own commit. A day with no newer meta release ends green without
+  makes API calls only (GitHub's, and one lookup of the target's npm
+  attestations), from the checkout of the workflow run's own commit. A day with no newer meta release ends green without
   touching the App secrets; a day with one needs `META_SYNC_BOT_APP_ID` and
   `META_SYNC_BOT_APP_PRIVATE_KEY`, and fails with a message naming them when
   either is missing.
@@ -57,7 +59,13 @@ its code:
   default branch or the release workflow itself is compromised: that would
   produce a correctly attested release. The check reads JSON from the
   registry and runs nothing, and it applies to dry runs and
-  `--allow-downgrade` too.
+  `--allow-downgrade` too. The statement's SLSA subject also carries the
+  sha512 of the attested tarball, and it must equal the integrity the
+  lockfile pins for that version, so an attested release cannot stand in for
+  a different tarball. `prepare` compares them after the install, and
+  `open-pr` repeats the whole check (lookup, workflow, version and digest)
+  against its own validated target before any write; a lookup that fails or
+  finds nothing refuses the run.
 
 What remains: the package's files are untrusted data, and pnpm itself still
 parses the downloaded tarball. The job also holds a read-only token and the
@@ -79,8 +87,12 @@ hostile:
   must be exactly what `generate-abis.ts` writes (both use
   `packages/maticjs/scripts/abi-file-format.mjs`), naming the same meta
   module in its header as the base file, and free of `__proto__` keys, and the title and labels
-  must be the fixed shapes `prepare.mjs` emits, with a stable target. An ABI
-  file that equals its base file is refused. Anything else fails the run before
+  must be the fixed shapes `prepare.mjs` emits, with a stable target. Every item
+  in an ABI file is checked recursively: item and parameter keys come from a
+  fixed set (the keys real ABIs carry), parameter and component names are
+  identifiers, `internalType` is a Solidity type or a `contract`, `struct` or
+  `enum` name, types use the Solidity type grammar, and an item that appears
+  twice is refused. An ABI file that equals its base file is refused. Anything else fails the run before
   the first write.
 - It writes only text it rendered itself (`render.mjs`). It never reads the
   artifact's `pr-body.md`, and the changeset must equal, byte for byte, what
@@ -167,7 +179,9 @@ The script never merges, approves, marks ready, deletes a branch or comments.
 changeset is empty when no file under `src/abi` changed, `minor` for
 `@polygonlabs/maticjs` if a removed or changed item is found in a vendored ABI,
 and `patch` if items were only added or the format changed. Items are matched
-by type, name and input types, the way `abi-diff.mjs` matches them. The ABIs
+by type, name and input types, the way `abi-diff.mjs` matches them. A parameter,
+event parameter or tuple component with a new name counts as a changed item:
+viem and ethers key decoded values by name. The ABIs
 are the package's public `./abi` export, so a removed or changed item breaks a
 consumer who used it; the major version is reserved for the SDK's own API, so
 the automation never picks `major`. A person may still adjust the level.

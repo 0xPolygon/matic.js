@@ -1,8 +1,9 @@
 /**
  * The meta sync refuses a package version that npm did not record as built by
- * the expected release workflow. The fixture is the registry's real response
- * for a published version, with only the signature material trimmed; each
- * mutation changes one field of the signed statement it carries.
+ * the expected release workflow, or whose attested tarball is not the one the
+ * lockfile pins. The fixture is the registry's real response for a published
+ * version, with only the signature material trimmed; each mutation changes one
+ * field of the signed statement it carries.
  */
 import { readFileSync } from 'node:fs';
 
@@ -10,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 interface Statement {
   predicateType: string;
-  subject: { name: string }[];
+  subject: { name: string; digest?: Record<string, string> }[];
   predicate: {
     buildDefinition: { externalParameters: { workflow?: Record<string, string> } };
   };
@@ -23,10 +24,13 @@ type FetchImpl = (url: string) => Promise<Response>;
 interface Decision {
   action: string;
   target?: string;
+  sha512?: string;
+}
+interface ChecksModule {
+  checkProvenance: (params: { attestations: unknown; target: string; integrity: string }) => void;
+  fetchAttestations: (params: { target: string; fetchImpl: FetchImpl }) => Promise<unknown>;
 }
 interface PrepareModule {
-  checkProvenance: (params: { attestations: unknown; target: string }) => void;
-  fetchAttestations: (params: { target: string; fetchImpl: FetchImpl }) => Promise<unknown>;
   resolveTarget: (params: {
     installed: string;
     requested: string;
@@ -35,14 +39,20 @@ interface PrepareModule {
     fetchImpl: FetchImpl;
   }) => Promise<Decision>;
 }
-const prepareUrl = new URL('../../../../.github/scripts/meta-sync/prepare.mjs', import.meta.url)
-  .href;
-const { checkProvenance, fetchAttestations, resolveTarget }: PrepareModule = await import(
-  prepareUrl
+const scripts = new URL('../../../../.github/scripts/meta-sync/', import.meta.url);
+const { checkProvenance, fetchAttestations }: ChecksModule = await import(
+  new URL('checks.mjs', scripts).href
 );
+const { resolveTarget }: PrepareModule = await import(new URL('prepare.mjs', scripts).href);
 
 const SLSA = 'https://slsa.dev/provenance/v1';
 const TARGET = '1.2.1';
+// What `npm view @polygonlabs/meta@1.2.1 dist.integrity` prints, and so what
+// the lockfile pins; the fixture's subject digest is the same hash in hex.
+const INTEGRITY =
+  'sha512-QVcME+UND9O6l383gATYA2h7QQWLE5M22tf8xuv3xoCYZy+cSiXJiFzAzwHMQqr/a3Zx2sCkZNir6RiU0fasXA==';
+const SUBJECT_SHA512 =
+  '41570c13e50d0fd3ba977f378004d803687b41058b139336dad7fcc6ebf7c68098672f9c4a25c9885cc0cf01cc42aaff6b7671dac0a464d8abe91894d1f6ac5c';
 const fixture: { attestations: Attestation[] } = JSON.parse(
   readFileSync(
     new URL('../fixtures/attestations/polygonlabs-meta-1.2.1.json', import.meta.url),
@@ -79,7 +89,7 @@ describe('checkProvenance', () => {
       ref: 'refs/heads/master'
     });
     expect(() =>
-      checkProvenance({ attestations: fixture.attestations, target: TARGET })
+      checkProvenance({ attestations: fixture.attestations, target: TARGET, integrity: INTEGRITY })
     ).not.to.throw();
   });
 
@@ -171,9 +181,63 @@ describe('checkProvenance', () => {
 
   for (const [name, attestations, message] of refusals) {
     it(`refuses ${name}`, () => {
-      expect(() => checkProvenance({ attestations, target: TARGET })).to.throw(message);
+      expect(() =>
+        checkProvenance({ attestations, target: TARGET, integrity: INTEGRITY })
+      ).to.throw(message);
     });
   }
+});
+
+describe('checkProvenance against the lockfile integrity', () => {
+  const check = ({ attestations = fixture.attestations, integrity = INTEGRITY } = {}) =>
+    checkProvenance({ attestations, target: TARGET, integrity });
+  const withDigest = (digest: Record<string, string> | undefined) =>
+    mutated((s) => {
+      const [subject] = s.subject;
+      if (subject) subject.digest = digest;
+    });
+
+  it('shows the fixture digest and the real integrity are one hash', () => {
+    expect(Buffer.from(INTEGRITY.slice('sha512-'.length), 'base64').toString('hex')).to.equal(
+      SUBJECT_SHA512
+    );
+  });
+  it('refuses an integrity that names another tarball', () => {
+    // One base64 character differs, so one bit of the hash does.
+    const other = INTEGRITY.replace('sha512-Q', 'sha512-R');
+    expect(other).not.equal(INTEGRITY);
+    expect(() => check({ integrity: other })).to.throw(/not the digest the provenance attests/);
+    expect(() => check({ integrity: `sha512-${'A'.repeat(86)}==` })).to.throw(
+      /not the digest the provenance attests/
+    );
+  });
+  it('refuses a lockfile integrity that is not a sha512 integrity', () => {
+    for (const integrity of [
+      '',
+      INTEGRITY.replace('sha512-', 'sha1-'),
+      INTEGRITY.slice(0, -2),
+      `${INTEGRITY}\n`
+    ]) {
+      expect(() => check({ integrity })).to.throw(/not a sha512 integrity/);
+    }
+  });
+  it('refuses a subject without a usable sha512 digest', () => {
+    const digests: (Record<string, string> | undefined)[] = [
+      undefined,
+      {},
+      { sha256: SUBJECT_SHA512 },
+      { sha512: SUBJECT_SHA512.toUpperCase() },
+      { sha512: SUBJECT_SHA512.slice(1) }
+    ];
+    for (const digest of digests) {
+      expect(() => check({ attestations: withDigest(digest) })).to.throw(/no sha512 digest/);
+    }
+  });
+  it('refuses a digest that is another valid hash', () => {
+    expect(() => check({ attestations: withDigest({ sha512: 'f'.repeat(128) }) })).to.throw(
+      /not the digest the provenance attests/
+    );
+  });
 });
 
 const json = (status: number, body: unknown): Response =>
@@ -277,7 +341,7 @@ describe('resolveTarget', () => {
       allowDowngrade: false,
       fetchImpl
     });
-    expect(decision).to.deep.equal({ action: 'bump', target: TARGET });
+    expect(decision).to.deep.equal({ action: 'bump', target: TARGET, sha512: SUBJECT_SHA512 });
     expect(lookups).to.have.length(1);
   });
 

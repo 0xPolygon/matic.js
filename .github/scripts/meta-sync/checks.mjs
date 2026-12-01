@@ -1,6 +1,6 @@
 /**
  * Content checks for the meta sync artifact, run by `open-pr.cjs` before it
- * commits anything.
+ * commits anything, and the release provenance check both scripts share.
  *
  * Why they exist: the artifact comes from a job that installed and ran a
  * freshly published third-party package, so every byte of it is attacker
@@ -11,13 +11,22 @@
  * produces and throws a plain Error on anything else.
  *
  * Plain ESM, Node builtins only (plus the shared ABI file format, read from
- * the trusted checkout): the job that calls this installs nothing.
+ * the trusted checkout): the job that calls this installs nothing. The
+ * attestation lookup uses the runtime's global `fetch`.
  */
 // A relative path, not the package name: the job that runs this installs
 // nothing, so only the checkout's own files can be imported.
 // eslint-disable-next-line import-x/no-relative-packages
 import { parseAbiFile, renderAbiFile } from '../../../packages/maticjs/scripts/abi-file-format.mjs';
-import { deriveBump, renderChangeset, summarizeAbiChange } from './render.mjs';
+import {
+  deriveBump,
+  describeAll,
+  isIdentifier,
+  isInternalType,
+  renderChangeset,
+  summarizeAbiChange,
+  typeList
+} from './render.mjs';
 
 const META = '@polygonlabs/meta';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
@@ -31,6 +40,21 @@ const DRY_RUN_BRANCH = 'automation/meta-sync-dryrun';
 const LABELS = new Set(['dependencies', 'automation', 'run-e2e']);
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const COMMIT = /^[0-9a-f]{40}$/;
+export const REGISTRY = 'https://registry.npmjs.org';
+// What the generator's input can legitimately carry, from the real ABIs the
+// SDK vendors and the ones `@polygonlabs/meta` publishes. A key outside these
+// is free text that would be committed and shown in the pull request diff.
+const ITEM_KEYS = new Set([
+  'type',
+  'name',
+  'inputs',
+  'outputs',
+  'stateMutability',
+  'anonymous',
+  'constant',
+  'payable'
+]);
+const PARAM_KEYS = new Set(['name', 'type', 'internalType', 'indexed', 'components']);
 
 const fail = (message) => {
   throw new Error(message);
@@ -97,7 +121,9 @@ const findOne = ({ lines, from, to, test, what }) => {
   return hits[0];
 };
 
+const RESOLUTION_PREFIX = '    resolution: {integrity: ';
 const SHA512 = /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]{86}==\}$/;
+const integrityOf = ({ resolution }) => resolution.slice(RESOLUTION_PREFIX.length, -1);
 // The one shape pnpm writes for a node range (`{node: '>=20'}`); anything else
 // on that line, such as a comment or an anchor, is not engines metadata.
 const ENGINES = /^ {4}engines: \{node: '[0-9<>=^~. |xX*-]+'\}$/;
@@ -183,7 +209,8 @@ const splitLockfile = ({ text, label }) => {
  * pnpm-lock.yaml may differ from the base only in the meta entries of the
  * importer, the packages block and the snapshots block. The packages entry
  * must be integrity-only: a `tarball:` URL, a git or directory source would
- * point installs at something other than the npm registry.
+ * point installs at something other than the npm registry. Returns the
+ * integrity the entry pins, which the release provenance must agree with.
  */
 export const checkLockfile = ({ baseText, newText, target }) => {
   requireTarget({ target });
@@ -213,6 +240,17 @@ export const checkLockfile = ({ baseText, newText, target }) => {
   if (next.snapshotPiece[0] !== `  '${META}@${target}': {}`) {
     fail(`${LOCKFILE} snapshots entry must be an empty ${META}@${target}`);
   }
+  return { integrity: integrityOf({ resolution }) };
+};
+
+/** The integrity a lockfile pins for `@polygonlabs/meta`, or a thrown error. */
+export const readMetaIntegrity = ({ lockText }) => {
+  const { packagePiece } = splitLockfile({ text: lockText, label: 'new' });
+  const resolution = packagePiece[1] ?? '';
+  if (!SHA512.test(resolution)) {
+    fail(`${LOCKFILE} packages entry for ${META} has no sha512 integrity`);
+  }
+  return integrityOf({ resolution });
 };
 
 // JSON.parse makes `__proto__` an own property, and JSON.stringify writes it
@@ -222,6 +260,59 @@ const hasProtoKey = (value) =>
   value !== null &&
   typeof value === 'object' &&
   Object.keys(value).some((key) => key === '__proto__' || hasProtoKey(value[key]));
+
+const checkParams = ({ path, params }) => {
+  for (const param of params ?? []) {
+    if (Object.keys(param).some((key) => !PARAM_KEYS.has(key))) {
+      fail(`${path} holds a parameter key outside ${[...PARAM_KEYS].join(', ')}`);
+    }
+    if ('name' in param && param.name !== '' && !isIdentifier({ value: param.name })) {
+      fail(`${path} holds a parameter name outside the identifier grammar`);
+    }
+    if ('internalType' in param && !isInternalType({ value: param.internalType })) {
+      fail(`${path} holds an internalType outside the Solidity grammar`);
+    }
+    if ('indexed' in param && typeof param.indexed !== 'boolean') {
+      fail(`${path} holds an indexed flag that is not a boolean`);
+    }
+    if ('components' in param) {
+      if (!param.type.startsWith('tuple')) fail(`${path} holds components on a non-tuple`);
+      checkParams({ path, params: param.components });
+    }
+  }
+};
+
+/**
+ * Every item of a changed ABI, recursively. The generator copies the package's
+ * JSON, and the file is committed and shown in the pull request diff, so a
+ * parameter named like an instruction would otherwise ride along. Keys come
+ * from a fixed set, names are identifiers, `internalType` is a Solidity type
+ * and the types, item names and mutabilities pass the same grammar the body
+ * rendering uses (`describeAll`, which also refuses a repeated item).
+ */
+const checkAbiItems = ({ path, abi }) => {
+  for (const item of abi) {
+    if (Object.keys(item).some((key) => !ITEM_KEYS.has(key))) {
+      fail(`${path} holds an item key outside ${[...ITEM_KEYS].join(', ')}`);
+    }
+  }
+  describeAll({ abi });
+  for (const item of abi) {
+    if ('name' in item && !isIdentifier({ value: item.name })) {
+      fail(`${path} holds an item name outside the identifier grammar`);
+    }
+    for (const flag of ['anonymous', 'constant', 'payable']) {
+      if (flag in item && typeof item[flag] !== 'boolean') {
+        fail(`${path} holds a ${flag} flag that is not a boolean`);
+      }
+    }
+    // describeAll validates the types of the lists it reads; `outputs` of a
+    // non-function item is not one of them, and a free-text name must not hide there.
+    typeList({ params: item.outputs });
+    checkParams({ path, params: item.inputs });
+    checkParams({ path, params: item.outputs });
+  }
+};
 
 /**
  * A changed ABI file must be byte-for-byte what the generator writes for the
@@ -251,6 +342,7 @@ export const checkAbiFile = ({ path, text, baseText }) => {
     fail(`${path} does not hold an array of ABI objects`);
   }
   if (hasProtoKey(abi)) fail(`${path} holds a "__proto__" key`);
+  checkAbiItems({ path, abi });
   if (renderAbiFile(parsed) !== text) fail(`${path} is not in the generator's exact output format`);
 };
 
@@ -314,7 +406,8 @@ export const checkManifest = ({ manifest }) => {
  * Returns what the pull request is rendered from: the target, the base
  * version, the per-file ABI summaries and the bump derived from them. All of
  * it comes from validated files and the trusted base, never from the
- * artifact's own prose.
+ * artifact's own prose. It also returns the integrity the lockfile pins for
+ * the target, which the release provenance must match.
  */
 export const checkArtifact = ({ manifest, readNew, readBase }) => {
   const { target } = checkManifest({ manifest });
@@ -326,13 +419,14 @@ export const checkArtifact = ({ manifest, readNew, readBase }) => {
   const changesets = [];
   const contracts = [];
   let from;
+  let integrity;
   for (const path of manifest.changed) {
     const text = readNew(path);
     if (path === PACKAGE_JSON) {
       checkPackageJson({ baseText: baseOf(path), newText: text, target });
     } else if (path === LOCKFILE) {
       const baseText = baseOf(path);
-      checkLockfile({ baseText, newText: text, target });
+      ({ integrity } = checkLockfile({ baseText, newText: text, target }));
       from = readBaseMetaVersion({ lockText: baseText });
     } else if (path.startsWith(ABI_DIR)) {
       const baseText = baseOf(path);
@@ -354,5 +448,113 @@ export const checkArtifact = ({ manifest, readNew, readBase }) => {
   const bump = deriveBump({ contracts });
   const [{ path, text }] = changesets;
   checkChangeset({ path, text, target, bump });
-  return { target, from, bump, contracts };
+  return { target, from, bump, contracts, integrity };
+};
+
+// The one workflow allowed to publish `@polygonlabs/meta`. npm checked the signed
+// provenance attestation when it accepted the publish, so a version pushed
+// with a stolen token instead of this workflow has no such attestation. It
+// does not protect against a compromised default branch or release workflow:
+// those would produce a legitimately attested release.
+const EXPECTED_WORKFLOW = {
+  repository: 'https://github.com/0xPolygon/static',
+  path: '.github/workflows/npm-release-trigger.yml',
+  ref: 'refs/heads/master'
+};
+const SLSA_PREDICATE = 'https://slsa.dev/provenance/v1';
+const INTEGRITY = /^sha512-([A-Za-z0-9+/]{86}==)$/;
+const HEX_SHA512 = /^[0-9a-f]{128}$/;
+
+const decodeStatement = ({ attestation, target }) => {
+  try {
+    const statement = JSON.parse(
+      Buffer.from(attestation.bundle.dsseEnvelope.payload, 'base64').toString('utf8')
+    );
+    if (statement === null || typeof statement !== 'object') throw new Error('not an object');
+    return statement;
+  } catch {
+    throw new Error(`The provenance attestation for ${META}@${target} is malformed`);
+  }
+};
+
+/**
+ * Throws unless `attestations` (the `attestations` array of the registry's
+ * attestations endpoint) holds an SLSA provenance statement for exactly this
+ * package version, built by the expected release workflow on the default
+ * branch. Returns the sha512 of the attested package, as lower-case hex. Pure:
+ * it reads the data it is given and nothing else.
+ */
+export const readProvenance = ({ attestations, target }) => {
+  if (!Array.isArray(attestations) || attestations.length === 0) {
+    throw new Error(`${META}@${target} has no npm attestations`);
+  }
+  const attestation = attestations.find((a) => a?.predicateType === SLSA_PREDICATE);
+  if (!attestation) {
+    throw new Error(`${META}@${target} has no SLSA provenance attestation`);
+  }
+  const statement = decodeStatement({ attestation, target });
+  if (statement.predicateType !== SLSA_PREDICATE) {
+    throw new Error(`The provenance statement for ${META}@${target} is not SLSA provenance`);
+  }
+  const expectedSubject = `pkg:npm/${encodeURIComponent('@polygonlabs')}/meta@${target}`;
+  const names = Array.isArray(statement.subject) ? statement.subject.map((s) => s?.name) : [];
+  if (names.length !== 1 || names[0] !== expectedSubject) {
+    throw new Error(
+      `The provenance subject is ${JSON.stringify(names)}, expected [${JSON.stringify(expectedSubject)}]`
+    );
+  }
+  const sha512 = statement.subject[0].digest?.sha512;
+  if (typeof sha512 !== 'string' || !HEX_SHA512.test(sha512)) {
+    throw new Error(`The provenance subject for ${META}@${target} has no sha512 digest`);
+  }
+  const workflow = statement.predicate?.buildDefinition?.externalParameters?.workflow;
+  if (workflow === null || typeof workflow !== 'object') {
+    throw new Error(`The provenance for ${META}@${target} names no build workflow`);
+  }
+  const problems = [];
+  for (const [key, expected] of Object.entries(EXPECTED_WORKFLOW)) {
+    if (workflow[key] !== expected) {
+      problems.push(
+        `workflow.${key} is ${JSON.stringify(workflow[key])}, expected ${JSON.stringify(expected)}`
+      );
+    }
+  }
+  for (const key of Object.keys(workflow)) {
+    if (!(key in EXPECTED_WORKFLOW)) problems.push(`workflow has unexpected field "${key}"`);
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `${META}@${target} was not built by the expected release workflow: ${problems.join('; ')}`
+    );
+  }
+  return { sha512 };
+};
+
+/**
+ * Throws unless the attested sha512 (hex) is the digest `integrity` (the
+ * lockfile's base64 `sha512-…`) names. Without it a release could be attested
+ * and a different tarball still be what the lockfile installs.
+ */
+export const checkIntegrity = ({ sha512, integrity }) => {
+  const match = typeof integrity === 'string' ? INTEGRITY.exec(integrity) : null;
+  if (!match) throw new Error(`The lockfile integrity for ${META} is not a sha512 integrity`);
+  if (Buffer.from(match[1], 'base64').toString('hex') !== sha512) {
+    throw new Error(`The lockfile integrity for ${META} is not the digest the provenance attests`);
+  }
+};
+
+/** `readProvenance` plus the match against the lockfile's integrity. */
+export const checkProvenance = ({ attestations, target, integrity }) => {
+  checkIntegrity({ ...readProvenance({ attestations, target }), integrity });
+};
+
+/** The attestations npm holds for one published version; 404 means none. */
+export const fetchAttestations = async ({ target, fetchImpl = fetch }) => {
+  const url = `${REGISTRY}/-/npm/v1/attestations/${META.replace('/', '%2f')}@${encodeURIComponent(target)}`;
+  const res = await fetchImpl(url);
+  if (res.status === 404) throw new Error(`${META}@${target} has no npm attestations`);
+  if (!res.ok)
+    throw new Error(`Attestation lookup for ${META}@${target} failed: HTTP ${res.status}`);
+  const body = await res.json();
+  return body?.attestations;
 };

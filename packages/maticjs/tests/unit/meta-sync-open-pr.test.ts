@@ -4,7 +4,7 @@
  * and the file reads are the real ones, working on a temp directory.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -26,11 +26,19 @@ const {
   new URL('../../../../.github/scripts/meta-sync/render.mjs', import.meta.url).href
 );
 
-const TARGET = '1.2.0';
+const TARGET = '1.2.1';
+// What npm records for @polygonlabs/meta@1.2.1; the registry's real attestation
+// for it is the fixture the stubbed lookup serves.
+const INTEGRITY =
+  'sha512-QVcME+UND9O6l383gATYA2h7QQWLE5M22tf8xuv3xoCYZy+cSiXJiFzAzwHMQqr/a3Zx2sCkZNir6RiU0fasXA==';
+const attestations = readFileSync(
+  new URL('../fixtures/attestations/polygonlabs-meta-1.2.1.json', import.meta.url),
+  'utf8'
+);
 const BASE = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
 const BRANCH = 'automation/meta-sync';
-const CHANGESET = '.changeset/meta-sync-1-2-0.md';
+const CHANGESET = '.changeset/meta-sync-1-2-1.md';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
 const LOCKFILE = 'pnpm-lock.yaml';
 const ABI_PATH = 'packages/maticjs/src/abi/ChildERC20.ts';
@@ -41,7 +49,7 @@ const abiFile = (abi: unknown[]) =>
 
 const packageJson = (range: string) =>
   `{\n  "devDependencies": {\n    "@polygonlabs/meta": "${range}"\n  }\n}\n`;
-const lockfile = (version: string) => `importers:
+const lockfile = (version: string, integrity = `sha512-${'A'.repeat(86)}==`) => `importers:
 
   packages/maticjs:
     devDependencies:
@@ -52,7 +60,7 @@ const lockfile = (version: string) => `importers:
 packages:
 
   '@polygonlabs/meta@${version}':
-    resolution: {integrity: sha512-${'A'.repeat(86)}==}
+    resolution: {integrity: ${integrity}}
 
 snapshots:
 
@@ -73,7 +81,7 @@ const manifest = {
 const artifactFiles: Record<string, string | Buffer> = {
   [CHANGESET]: renderChangeset({ target: TARGET, bump: 'empty' }),
   [PACKAGE_JSON]: packageJson(`^${TARGET}`),
-  [LOCKFILE]: lockfile(TARGET)
+  [LOCKFILE]: lockfile(TARGET, INTEGRITY)
 };
 
 const scratch = mkdtempSync(join(tmpdir(), 'meta-sync-open-pr-'));
@@ -108,6 +116,12 @@ const failure = (run: Promise<void>) =>
 
 // Set per test: makes GitHub reject the guarded ref update.
 let casFails = false;
+
+// The registry lookup is the one network call besides GitHub's; the stub
+// serves the real attestation unless a test swaps the response.
+const lookups: string[] = [];
+let registryResponse: () => Promise<Response> = async () =>
+  new Response(attestations, { status: 200 });
 
 const mocks = ({ branchExists = true }: { branchExists?: boolean } = {}) => {
   const github = {
@@ -170,8 +184,15 @@ beforeAll(() => {
 });
 beforeEach(() => {
   casFails = false;
+  lookups.length = 0;
+  registryResponse = async () => new Response(attestations, { status: 200 });
+  vi.stubGlobal('fetch', async (url: string) => {
+    lookups.push(url);
+    return registryResponse();
+  });
 });
 afterAll(() => {
+  vi.unstubAllGlobals();
   process.chdir(startDir);
   rmSync(scratch, { recursive: true, force: true });
 });
@@ -248,7 +269,7 @@ describe('open-pr.cjs rendering what it publishes', () => {
     await run();
     expect(core.setFailed.mock.calls).to.have.length(0);
     const created = github.rest.pulls.create.mock.calls[0]?.[0];
-    expect(created).property('body').contain('from `1.1.1` to `1.2.0`');
+    expect(created).property('body').contain('from `1.1.1` to `1.2.1`');
     expect(created).property('body').contain('- `function g()`');
     expect(created).property('body').not.contain('@everyone');
     expect(created).property('body').not.contain('evil.example');
@@ -277,6 +298,89 @@ describe('open-pr.cjs rendering what it publishes', () => {
     expect(core.setFailed.mock.calls[0]?.[0]).match(/identifier/);
     expect(github.rest.git.createRef.mock.calls).to.have.length(0);
     expect(github.rest.pulls.create.mock.calls).to.have.length(0);
+  });
+});
+
+describe('open-pr.cjs checking the release provenance', () => {
+  // Every API call that could change something on GitHub.
+  const writes = ({ github }: { github: ReturnType<typeof mocks>['github'] }) => [
+    github.graphql,
+    github.rest.git.createRef,
+    github.rest.pulls.create,
+    github.rest.pulls.update,
+    github.rest.issues.addLabels
+  ];
+  const refusesWritingNothing = async ({
+    message,
+    branchExists
+  }: {
+    message: RegExp;
+    branchExists: boolean;
+  }) => {
+    const { github, core, run } = mocks({ branchExists });
+    await run();
+    expect(core.setFailed.mock.calls).to.have.length(1);
+    expect(core.setFailed.mock.calls[0]?.[0]).match(message);
+    for (const write of writes({ github })) expect(write.mock.calls).to.have.length(0);
+  };
+
+  it('asks npm once for the validated target, then opens the pull request', async () => {
+    stage();
+    const { github, core, run } = mocks({ branchExists: false });
+    await run();
+    expect(lookups).to.deep.equal([
+      'https://registry.npmjs.org/-/npm/v1/attestations/@polygonlabs%2fmeta@1.2.1'
+    ]);
+    expect(core.setFailed.mock.calls).to.have.length(0);
+    expect(github.rest.pulls.create.mock.calls).to.have.length(1);
+  });
+
+  it('refuses a target npm has no attestation for, writing nothing', async () => {
+    registryResponse = async () => new Response('{}', { status: 404 });
+    for (const branchExists of [false, true]) {
+      stage();
+      await refusesWritingNothing({ message: /no npm attestations/, branchExists });
+    }
+  });
+
+  it('refuses when the lookup fails, writing nothing', async () => {
+    registryResponse = async () => new Response('{}', { status: 503 });
+    stage();
+    await refusesWritingNothing({ message: /HTTP 503/, branchExists: false });
+    registryResponse = async () => {
+      throw new Error('socket hang up');
+    };
+    stage();
+    await refusesWritingNothing({ message: /socket hang up/, branchExists: false });
+  });
+
+  it('refuses attestations that name another workflow, writing nothing', async () => {
+    const parsed: { attestations: { bundle: { dsseEnvelope: { payload: string } } }[] } =
+      JSON.parse(attestations);
+    for (const { bundle } of parsed.attestations) {
+      const statement = Buffer.from(bundle.dsseEnvelope.payload, 'base64').toString('utf8');
+      bundle.dsseEnvelope.payload = Buffer.from(
+        statement.replace('npm-release-trigger.yml', 'other.yml')
+      ).toString('base64');
+    }
+    registryResponse = async () => new Response(JSON.stringify(parsed), { status: 200 });
+    stage();
+    await refusesWritingNothing({ message: /workflow\.path/, branchExists: false });
+  });
+
+  it('refuses a lockfile that pins another tarball than the attested one, writing nothing', async () => {
+    const other = INTEGRITY.replace('sha512-Q', 'sha512-R');
+    stage({ files: { ...artifactFiles, [LOCKFILE]: lockfile(TARGET, other) } });
+    await refusesWritingNothing({
+      message: /not the digest the provenance attests/,
+      branchExists: false
+    });
+  });
+
+  it('looks nothing up for an artifact that fails a content check', async () => {
+    stage({ files: { ...artifactFiles, [CHANGESET]: '---\n---\n\n@everyone\n' } });
+    await refusesWritingNothing({ message: /not the changeset rendered/, branchExists: false });
+    expect(lookups).to.have.length(0);
   });
 });
 

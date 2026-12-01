@@ -37,9 +37,9 @@ jobs:
   # restores no cache, but it does hold a read-only token and the Actions
   # runtime token (artifact upload, cache writes), pnpm still parses the
   # downloaded tarball, and the package's files are untrusted data. Nothing
-  # it produces, including the pull request body and changeset text, is
-  # trusted: the next job validates it down to file contents before the App
-  # token is minted.
+  # it produces is trusted: the next job validates the files down to their
+  # contents, checks the release provenance again, and renders the pull
+  # request body and changeset text itself, all before its first write.
   prepare:
     name: prepare
     runs-on: ubuntu-latest
@@ -79,8 +79,8 @@ jobs:
   # This job holds the App token, so it installs nothing and runs nothing
   # the artifact or `prepare` chose: it checks out this run's own commit,
   # requires the artifact to be built on that commit and on the live head of
-  # the default branch, validates every file's contents, and only then calls
-  # the API. It names the `meta-sync` environment because environment secrets
+  # the default branch, validates every file's contents, checks the release
+  # provenance, and only then calls the API to write. It names the `meta-sync` environment because environment secrets
   # reach only a job that names one: that gates the App on the environment's
   # branch rule and required reviewer. A day with nothing new, or a bump
   # nothing in the SDK depends on, never reaches it.

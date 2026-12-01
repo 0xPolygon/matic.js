@@ -12,7 +12,9 @@
  * Trust: the artifact is attacker-controlled, so before any write this
  * script requires its base to be both the commit this run checked out and
  * the live head of the default branch, then validates the contents of every
- * file (see checks.mjs), not just the paths. Base files are read from this
+ * file (see checks.mjs), not just the paths, and requires the target to carry
+ * npm provenance from the release workflow for the exact tarball the
+ * lockfile pins (one lookup, JSON only). Base files are read from this
  * run's own checkout, which is why the job must not check out a ref the
  * artifact chose. The pull request body is not read from the artifact at
  * all: it is rendered here from the validated files and the base checkout
@@ -110,7 +112,7 @@ module.exports = async ({ github, context, core }) => {
 
   // Nothing below may write until the base is proven: the live head is read
   // now, and every check runs before the first createRef or commit.
-  const { checkArtifact, checkBase } = await import(
+  const { checkArtifact, checkBase, checkProvenance, fetchAttestations } = await import(
     pathToFileURL(join(__dirname, 'checks.mjs')).href
   );
   const { renderPrBody } = await import(pathToFileURL(join(__dirname, 'render.mjs')).href);
@@ -137,6 +139,14 @@ module.exports = async ({ github, context, core }) => {
         return text;
       },
       readBase: readBaseText
+    });
+    // The target and the integrity are validated now, so the registry's
+    // record of who built that exact tarball can be held against them. A
+    // failed or missing lookup refuses the run, like any other check.
+    checkProvenance({
+      attestations: await fetchAttestations({ target: checked.target }),
+      target: checked.target,
+      integrity: checked.integrity
     });
     // Rendering validates every name and type it interpolates, so a hostile
     // value fails here, before the first write, like any other check.

@@ -19,6 +19,8 @@ import { pathToFileURL } from 'node:url';
 
 import { keccak_256 } from '@noble/hashes/sha3.js';
 
+import { parseAbiFile } from './abi-file-format.mjs';
+
 // Generated files announce themselves on line one; `index.ts` and the
 // hand-carried fragment file do not. Detecting by header, not by a contract
 // list, means newly vendored contracts are picked up with no change here.
@@ -41,6 +43,16 @@ const canonicalType = (param) => {
 
 const typeList = (params) => (params ?? []).map(canonicalType).join(',');
 
+// Parameter and tuple-component names, nested the way the components are.
+// They are part of the meaning, not format: viem and ethers key decoded
+// events, outputs and tuples by them, so a rename breaks a consumer who reads
+// a value by name. The same rule as .github/scripts/meta-sync/render.mjs, so the
+// preparing job and the pull-request step derive one level.
+const nameTree = (params) =>
+  (params ?? []).map((p) =>
+    p.type.startsWith('tuple') ? [p.name ?? '', nameTree(p.components)] : (p.name ?? '')
+  );
+
 // Legacy ABIs carry `constant` / `payable` instead of `stateMutability`.
 const mutabilityOf = (item) => {
   if (item.stateMutability) return item.stateMutability;
@@ -54,9 +66,10 @@ const mutabilityOf = (item) => {
  *
  * `key` is what makes two items "the same item" across versions: the
  * canonical signature for named kinds, the bare type for constructor,
- * fallback and receive. `semantic` is what makes them "unchanged": names,
- * `internalType`, key order and legacy keys are deliberately absent so a
- * pure reformat does not read as a change.
+ * fallback and receive. `semantic` is what makes them "unchanged": the
+ * outputs, mutability, indexed flags and parameter names. `internalType`, key
+ * order and legacy keys are deliberately absent so a pure reformat does not
+ * read as a change.
  */
 export const describeItem = (item) => {
   const { type } = item;
@@ -69,15 +82,17 @@ export const describeItem = (item) => {
       semantic = {
         inputs: typeList(item.inputs),
         outputs: typeList(item.outputs),
-        stateMutability: mutabilityOf(item)
+        stateMutability: mutabilityOf(item),
+        names: [nameTree(item.inputs), nameTree(item.outputs)]
       };
     } else if (type === 'event') {
       semantic = {
         inputs: (item.inputs ?? []).map((p) => ({ type: canonicalType(p), indexed: !!p.indexed })),
-        anonymous: !!item.anonymous
+        anonymous: !!item.anonymous,
+        names: nameTree(item.inputs)
       };
     } else {
-      semantic = { inputs: typeList(item.inputs) };
+      semantic = { inputs: typeList(item.inputs), names: nameTree(item.inputs) };
     }
     return {
       key: `${type} ${signature}`,
@@ -88,7 +103,11 @@ export const describeItem = (item) => {
     };
   }
   // constructor, fallback, receive: one per contract, keyed by type.
-  const semantic = { inputs: typeList(item.inputs), stateMutability: mutabilityOf(item) };
+  const semantic = {
+    inputs: typeList(item.inputs),
+    stateMutability: mutabilityOf(item),
+    names: nameTree(item.inputs)
+  };
   return {
     key: type,
     kind: type,
@@ -121,20 +140,27 @@ const loadArrays = async (file) => {
   return Object.values(mod).filter(Array.isArray);
 };
 
-const loadGenerated = async (dir) => {
+// Generated files are read as the data they are, never imported: the ABI in
+// them came from a package that may have been published minutes ago.
+const loadGenerated = (dir) => {
   const out = new Map();
   for (const file of generatedFilesIn(dir)) {
-    const name = basename(file, '.ts');
-    const items = (await loadArrays(file)).flat();
-    out.set(name, items);
+    const { abi } = parseAbiFile({ text: readFileSync(file, 'utf8') });
+    if (!Array.isArray(abi)) throw new Error(`${file} does not hold an ABI array`);
+    out.set(basename(file, '.ts'), abi);
   }
   return out;
 };
 
+// A repeated key is refused, not collapsed: a map keeps the last item, so a
+// second `f(address)` with other outputs could hide behind the first.
 const indexItems = (items) => {
   const index = new Map();
   for (const item of items) {
     const described = describeItem(item);
+    if (index.has(described.key)) {
+      throw new Error(`An ABI holds the item \`${described.key}\` more than once`);
+    }
     index.set(described.key, { ...described, json: JSON.stringify(item) });
   }
   return index;
@@ -169,8 +195,8 @@ const diffContract = ({ before, after }) => {
  * plus the contracts present on one side only.
  */
 export const diffAbis = async ({ beforeDir, afterDir }) => {
-  const before = await loadGenerated(beforeDir);
-  const after = await loadGenerated(afterDir);
+  const before = loadGenerated(beforeDir);
+  const after = loadGenerated(afterDir);
   const contracts = {};
   for (const name of [...after.keys()].filter((n) => before.has(n)).sort()) {
     contracts[name] = diffContract({ before: before.get(name), after: after.get(name) });
@@ -270,7 +296,7 @@ export const flagUsed = ({ diff, used }) => {
  */
 export const findHandCarriedOverlap = async ({ generatedDir, handFile }) => {
   const generated = new Map();
-  for (const items of (await loadGenerated(generatedDir)).values()) {
+  for (const items of loadGenerated(generatedDir).values()) {
     for (const item of items) {
       if (item.type !== 'function') continue;
       const described = describeItem(item);
@@ -283,9 +309,7 @@ export const findHandCarriedOverlap = async ({ generatedDir, handFile }) => {
     const described = describeItem(item);
     if (generated.has(described.selector)) overlap.set(described.selector, described.signature);
   }
-  return [...overlap]
-    .map(([selector, signature]) => ({ signature, selector }))
-    .sort(bySignature);
+  return [...overlap].map(([selector, signature]) => ({ signature, selector })).sort(bySignature);
 };
 
 const itemLine = (item) =>

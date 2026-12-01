@@ -10,7 +10,7 @@
  * permission, on a package that was published minutes ago. It runs none of
  * that package's code: the install skips lifecycle scripts, codegen reads
  * the package's JSON files, and the new version must carry npm provenance
- * from the expected release workflow (see `checkProvenance`). The package's
+ * from the expected release workflow (see `readProvenance` in checks.mjs). The package's
  * files are still untrusted data, so `open-pr.cjs` validates everything
  * this script produces again before committing it.
  *
@@ -32,10 +32,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import {
+  checkIntegrity,
+  fetchAttestations,
+  readMetaIntegrity,
+  readProvenance,
+  REGISTRY
+} from './checks.mjs';
 import { renderChangeset } from './render.mjs';
 
 const META = '@polygonlabs/meta';
-const REGISTRY = 'https://registry.npmjs.org';
 const PACKAGE_DIR = 'packages/maticjs';
 const ABI_DIR = `${PACKAGE_DIR}/src/abi`;
 const HAND_FILE = `${ABI_DIR}/failed-state-sync.ts`;
@@ -172,88 +178,6 @@ export const readInstalledVersion = ({ lockText }) => {
   throw new Error(`${PACKAGE_DIR} does not depend on ${META} in pnpm-lock.yaml`);
 };
 
-// The one workflow allowed to publish `@polygonlabs/meta`. npm checked the signed
-// provenance attestation when it accepted the publish, so a version pushed
-// with a stolen token instead of this workflow has no such attestation. It
-// does not protect against a compromised default branch or release workflow:
-// those would produce a legitimately attested release.
-const EXPECTED_WORKFLOW = {
-  repository: 'https://github.com/0xPolygon/static',
-  path: '.github/workflows/npm-release-trigger.yml',
-  ref: 'refs/heads/master'
-};
-const SLSA_PREDICATE = 'https://slsa.dev/provenance/v1';
-
-const decodeStatement = ({ attestation, target }) => {
-  try {
-    const statement = JSON.parse(
-      Buffer.from(attestation.bundle.dsseEnvelope.payload, 'base64').toString('utf8')
-    );
-    if (statement === null || typeof statement !== 'object') throw new Error('not an object');
-    return statement;
-  } catch {
-    throw new Error(`The provenance attestation for ${META}@${target} is malformed`);
-  }
-};
-
-/**
- * Throws unless `attestations` (the `attestations` array of the registry's
- * attestations endpoint) holds an SLSA provenance statement for exactly this
- * package version, built by the expected release workflow on the default
- * branch. Pure: it reads the data it is given and nothing else.
- */
-export const checkProvenance = ({ attestations, target }) => {
-  if (!Array.isArray(attestations) || attestations.length === 0) {
-    throw new Error(`${META}@${target} has no npm attestations`);
-  }
-  const attestation = attestations.find((a) => a?.predicateType === SLSA_PREDICATE);
-  if (!attestation) {
-    throw new Error(`${META}@${target} has no SLSA provenance attestation`);
-  }
-  const statement = decodeStatement({ attestation, target });
-  if (statement.predicateType !== SLSA_PREDICATE) {
-    throw new Error(`The provenance statement for ${META}@${target} is not SLSA provenance`);
-  }
-  const expectedSubject = `pkg:npm/${encodeURIComponent('@polygonlabs')}/meta@${target}`;
-  const names = Array.isArray(statement.subject) ? statement.subject.map((s) => s?.name) : [];
-  if (names.length !== 1 || names[0] !== expectedSubject) {
-    throw new Error(
-      `The provenance subject is ${JSON.stringify(names)}, expected [${JSON.stringify(expectedSubject)}]`
-    );
-  }
-  const workflow = statement.predicate?.buildDefinition?.externalParameters?.workflow;
-  if (workflow === null || typeof workflow !== 'object') {
-    throw new Error(`The provenance for ${META}@${target} names no build workflow`);
-  }
-  const problems = [];
-  for (const [key, expected] of Object.entries(EXPECTED_WORKFLOW)) {
-    if (workflow[key] !== expected) {
-      problems.push(
-        `workflow.${key} is ${JSON.stringify(workflow[key])}, expected ${JSON.stringify(expected)}`
-      );
-    }
-  }
-  for (const key of Object.keys(workflow)) {
-    if (!(key in EXPECTED_WORKFLOW)) problems.push(`workflow has unexpected field "${key}"`);
-  }
-  if (problems.length > 0) {
-    throw new Error(
-      `${META}@${target} was not built by the expected release workflow: ${problems.join('; ')}`
-    );
-  }
-};
-
-/** The attestations npm holds for one published version; 404 means none. */
-export const fetchAttestations = async ({ target, fetchImpl = fetch }) => {
-  const url = `${REGISTRY}/-/npm/v1/attestations/${META.replace('/', '%2f')}@${encodeURIComponent(target)}`;
-  const res = await fetchImpl(url);
-  if (res.status === 404) throw new Error(`${META}@${target} has no npm attestations`);
-  if (!res.ok)
-    throw new Error(`Attestation lookup for ${META}@${target} failed: HTTP ${res.status}`);
-  const body = await res.json();
-  return body?.attestations;
-};
-
 const registryUrl = (version) => `${REGISTRY}/${META}/${encodeURIComponent(version)}`;
 
 /** `latest` dist-tag version from the public registry (no credential). */
@@ -314,7 +238,8 @@ export const decideTarget = ({
  * Everything that must hold before the tree is touched: the named version
  * exists, the decision to bump, and the target's provenance. The provenance
  * check sits here, after the decision, so no input skips it: a dry run and an
- * allowed downgrade fetch the same attestation as a scheduled run.
+ * allowed downgrade fetch the same attestation as a scheduled run. A bump
+ * carries the attested sha512, which the installed lockfile must match.
  */
 export const resolveTarget = async ({
   installed,
@@ -330,13 +255,12 @@ export const resolveTarget = async ({
   }
   const latest = requested ? undefined : await fetchLatestVersion({ fetchImpl });
   const decision = decideTarget({ installed, latest, requested, dryRun, allowDowngrade });
-  if (decision.action === 'bump') {
-    checkProvenance({
-      attestations: await fetchAttestations({ target: decision.target, fetchImpl }),
-      target: decision.target
-    });
-  }
-  return decision;
+  if (decision.action !== 'bump') return decision;
+  const { sha512 } = readProvenance({
+    attestations: await fetchAttestations({ target: decision.target, fetchImpl }),
+    target: decision.target
+  });
+  return { ...decision, sha512 };
 };
 
 /**
@@ -628,7 +552,7 @@ const main = async () => {
     setOutputs({ values: { changed: 'false' } });
     return;
   }
-  const { target } = decision;
+  const { target, sha512 } = decision;
   const baseSha = run({
     cmd: 'git',
     args: ['rev-parse', 'HEAD'],
@@ -663,6 +587,13 @@ const main = async () => {
   if (resolved !== target) {
     throw new Error(`Lockfile resolves ${META} ${resolved}, expected ${target}`);
   }
+  // The pull-request step makes the same comparison on the committed lockfile.
+  checkIntegrity({
+    sha512,
+    integrity: readMetaIntegrity({
+      lockText: readFileSync(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
+    })
+  });
   run({ cmd: 'pnpm', args: ['--filter', '@polygonlabs/maticjs', 'run', 'codegen'], cwd: repoRoot });
 
   const afterCodegen = gitStatus({ repoRoot });
