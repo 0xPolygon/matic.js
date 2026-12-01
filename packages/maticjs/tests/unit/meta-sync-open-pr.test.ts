@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderAbiFile } from '../../scripts/abi-file-format.mjs';
+import { ALLOWED_PATHS, REFUSED_PATHS } from '../fixtures/meta-sync-paths.js';
 
 interface Params {
   github: object;
@@ -213,24 +214,18 @@ describe('open-pr.cjs refusals', () => {
       .match(/malformed/);
   });
 
-  it('refuses a manifest path outside the allowlist', async () => {
-    stage({ manifestFields: { changed: [...manifest.changed, '.github/workflows/evil.yml'] } });
+  // The artifact holds no file for these paths: a path the allowlist lets
+  // through fails later on the missing file, never on the allowlist.
+  it.each(REFUSED_PATHS)('refuses the manifest path %s', async (path) => {
+    stage({ manifestFields: { changed: [path] } });
     const err = await failure(mocks().run());
-    expect(err)
-      .property('message')
-      .match(/outside the allowlist/);
+    expect(err).property('message').include(`Paths outside the allowlist: ${path}`);
   });
 
-  it('refuses a manifest path in a folder under plasma', async () => {
-    stage({
-      manifestFields: {
-        changed: [...manifest.changed, 'packages/maticjs/src/abi/plasma/sub/X.ts']
-      }
-    });
+  it.each(ALLOWED_PATHS)('does not refuse the manifest path %s', async (path) => {
+    stage({ manifestFields: { changed: [path] } });
     const err = await failure(mocks().run());
-    expect(err)
-      .property('message')
-      .match(/outside the allowlist: packages\/maticjs\/src\/abi\/plasma\/sub\/X\.ts/);
+    expect(String(err)).not.match(/outside the allowlist/);
   });
 
   it('refuses an artifact file that is a symlink', async () => {

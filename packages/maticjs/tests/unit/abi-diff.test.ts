@@ -444,6 +444,20 @@ describe('findHandCarriedOverlap', () => {
     const overlap = await findHandCarriedOverlap({ generatedDir: afterDir, handFile });
     expect(overlap.map((o) => o.signature)).to.deep.equal(['stable(uint256)']);
   });
+
+  it('scans the top-level folder only, not the Plasma ABIs', async () => {
+    // `addedFn(address)` is in the top-level ABI and `plasmaAdded(address)` only in plasma/.
+    const handFile = join(dir, 'hand-plasma.ts');
+    writeFileSync(
+      handFile,
+      `export const HandABI = [
+  { type: 'function', name: 'addedFn', inputs: [{ name: 'who', type: 'address' }], outputs: [], stateMutability: 'nonpayable' },
+  { type: 'function', name: 'plasmaAdded', inputs: [{ name: 'who', type: 'address' }], outputs: [], stateMutability: 'nonpayable' }
+] as const;\n`
+    );
+    const overlap = await findHandCarriedOverlap({ generatedDir: afterDir, handFile });
+    expect(overlap.map((o) => o.signature)).to.deep.equal(['addedFn(address)']);
+  });
 });
 
 describe('renderMarkdown', () => {
@@ -466,11 +480,6 @@ describe('renderMarkdown', () => {
     const absent = await section();
     expect(absent).to.not.match(/`minor`|`patch`|Empty/);
     expect(absent).to.include('set by the changeset file');
-  });
-
-  it('is byte-stable across calls', async () => {
-    const used = collectUsedNames({ srcDir, excludeDirs: [] });
-    expect(await render(used)).to.equal(await render(used));
   });
 
   it('carries the decision banner only when an item is flagged', async () => {

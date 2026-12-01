@@ -8,6 +8,8 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { ALLOWED_PATHS, REFUSED_PATHS } from '../fixtures/meta-sync-paths.js';
+
 interface PrepareModule {
   resolveOutDir: (params: { out?: string }) => string;
   findDisallowedPaths: (params: { changed: string[]; deleted: string[] }) => string[];
@@ -32,9 +34,7 @@ describe('prepare.mjs output directory', () => {
       expect(readdirSync(dir)).to.have.length(0);
     }
     expect(first).not.equal(join(tmpdir(), 'meta-sync-out'));
-  });
 
-  it('returns an explicit --out as given without creating it', () => {
     const out = join(tmpdir(), `meta-sync-explicit-${process.pid}`);
     expect(resolveOutDir({ out })).equal(out);
     expect(existsSync(out)).equal(false);
@@ -43,17 +43,8 @@ describe('prepare.mjs output directory', () => {
 
 describe('prepare.mjs path allowlist', () => {
   it('allows the ABI folder and its plasma folder, and nothing deeper or elsewhere', () => {
-    const allowed = [
-      'packages/maticjs/src/abi/ChildERC20.ts',
-      'packages/maticjs/src/abi/plasma/ChildERC20.ts'
-    ];
-    const refused = [
-      'packages/maticjs/src/abi/plasma/sub/X.ts',
-      'packages/maticjs/src/abi/other/X.ts',
-      'packages/maticjs/src/abi/plasma/X.js'
-    ];
-    expect(findDisallowedPaths({ changed: [...allowed, ...refused], deleted: [] })).to.deep.equal(
-      refused
-    );
+    expect(
+      findDisallowedPaths({ changed: [...ALLOWED_PATHS, ...REFUSED_PATHS], deleted: [] })
+    ).to.deep.equal(REFUSED_PATHS);
   });
 });

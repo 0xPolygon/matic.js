@@ -132,8 +132,8 @@ const isGeneratedFile = (file) => {
 // ABIs; nothing deeper. A folder missing on one side reads as no files.
 const GENERATED_FOLDERS = ['', 'plasma'];
 
-const generatedFilesIn = (dir) =>
-  GENERATED_FOLDERS.flatMap((folder) => {
+const generatedFilesIn = ({ dir, folders }) =>
+  folders.flatMap((folder) => {
     const path = join(dir, folder);
     if (!existsSync(path)) return [];
     return readdirSync(path)
@@ -153,9 +153,9 @@ const loadArrays = async (file) => {
 // contract is keyed by its path under `dir` without the extension
 // (`ChildERC20`, `plasma/ChildERC20`): both bridges vendor contracts of the
 // same file name, and keying by file name alone would let one hide the other.
-const loadGenerated = (dir) => {
+const loadGenerated = (dir, folders = GENERATED_FOLDERS) => {
   const out = new Map();
-  for (const file of generatedFilesIn(dir)) {
+  for (const file of generatedFilesIn({ dir, folders })) {
     const { abi } = parseAbiFile({ text: readFileSync(file, 'utf8') });
     if (!Array.isArray(abi)) throw new Error(`${file} does not hold an ABI array`);
     out.set(relative(dir, file).split(sep).join('/').slice(0, -'.ts'.length), abi);
@@ -303,11 +303,13 @@ export const flagUsed = ({ diff, used }) => {
 /**
  * Function selectors present in both a generated ABI and the hand-carried
  * file: once the published ABI carries a fragment, the hand copy is a
- * duplicate that ethers v5 reports on every Interface construction.
+ * duplicate that ethers v5 reports on every Interface construction. Only the
+ * top-level folder is scanned: the hand-carried file belongs to the PoS
+ * bridge, and the Plasma ABIs are not where its fragments are published.
  */
 export const findHandCarriedOverlap = async ({ generatedDir, handFile }) => {
   const generated = new Map();
-  for (const items of loadGenerated(generatedDir).values()) {
+  for (const items of loadGenerated(generatedDir, ['']).values()) {
     for (const item of items) {
       if (item.type !== 'function') continue;
       const described = describeItem(item);

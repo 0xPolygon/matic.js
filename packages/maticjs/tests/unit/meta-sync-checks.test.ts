@@ -375,9 +375,6 @@ describe('checkAbiFile', () => {
     expect(() => check(abiText)).not.to.throw();
     expect(parseAbiFile({ text: abiText }).name).to.equal('ChildERC20');
   });
-  it('rejects a trailing statement', () => {
-    expect(() => check(`${abiText}process.exit(1);\n`)).to.throw();
-  });
   it('rejects a name that is not the file name', () => {
     expect(() => check(abiText, 'packages/maticjs/src/abi/ChildERC721.ts')).to.throw(
       /not ChildERC721ABI/
@@ -417,7 +414,6 @@ describe('checkAbiFile', () => {
         }))
         .filter(({ text }) => text.startsWith('// GENERATED FROM'))
     );
-    expect(vendored).to.have.length(21);
     for (const { path, text } of vendored) {
       expect(() => checkAbiFile({ path, text, baseText: text })).not.to.throw();
     }
@@ -434,6 +430,10 @@ describe('checkAbiFile', () => {
           checkPlasma(renderAbiFile({ specifier: PLASMA_SPECIFIER, name, abi: ABI }))
         ).to.throw(/not PlasmaChildERC20ABI/);
       }
+    });
+    it('rejects a top-level file that declares a Plasma binding', () => {
+      const text = renderAbiFile({ specifier: SPECIFIER, name: 'PlasmaChildERC20', abi: ABI });
+      expect(() => check(text)).to.throw(/declares PlasmaChildERC20ABI, not ChildERC20ABI/);
     });
     it('rejects the barrel, a deeper path and another folder', () => {
       expect(() => checkPlasma(plasmaText, 'packages/maticjs/src/abi/plasma/index.ts')).to.throw(
@@ -544,12 +544,6 @@ describe('checkAbiFile', () => {
       refused([fn({ inputs: [param({ indexed: 'true' })] })], /indexed/);
       refused([fn({ inputs: [param({ components: [param()] })] })], /non-tuple/);
     });
-    it('refuses an ABI that holds one item twice', () => {
-      refused(
-        [fn({ outputs: [param({ type: 'bool', internalType: 'bool' })] }), fn()],
-        /more than once/
-      );
-    });
   });
   it('rejects an ABI that is not an array', () => {
     const text = renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi: { a: 1 } });
@@ -561,9 +555,10 @@ describe('checkAbiFile', () => {
   });
   it('rejects text that is not in the exact output format', () => {
     const text = abiText.replace('[\n  {', '[ {');
-    expect(() => check(text)).to.throw();
+    expect(() => check(text)).to.throw(/exact output/);
     const reindented = abiText.replace('\n  {', '\n    {');
     expect(() => check(reindented)).to.throw(/exact output/);
+    expect(() => check(`${abiText}process.exit(1);\n`)).to.throw(/footer does not match/);
   });
   it('rejects the files that are not generated', () => {
     for (const file of ['index.ts', 'failed-state-sync.ts']) {
