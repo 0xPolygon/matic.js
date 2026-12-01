@@ -1,16 +1,36 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 
-import { info as mainnetInfo } from '@polygonlabs/meta/info/mainnet/v1';
-import { info as amoyInfo } from '@polygonlabs/meta/info/testnet/amoy';
+import { describe, expect, it } from 'vitest';
 
 import { L1_CHAIN_ID, L2_CHAIN_ID } from '../../src/networks.ts';
 import { createAddressFetcher, trustedPredicates } from '../../src/services/address-service.ts';
 
+interface NetworkInfo {
+  Main: {
+    ChainId: number;
+    POSContracts: Record<string, string>;
+    Contracts: { Tokens: { MaticToken: string }; [key: string]: unknown };
+  };
+  Matic: { ChainId: number };
+}
+
+// Read the package's raw network JSON rather than importing its generated
+// `info` modules: this test runs on pull requests that bump the package,
+// and importing would execute the new release's JavaScript in a job that
+// holds secrets. Reading data does not. The `info` modules are the same
+// JSON, so the contract pinned below is unchanged.
+const require = createRequire(import.meta.url);
+function readInfo(path: string): NetworkInfo {
+  return JSON.parse(readFileSync(require.resolve(`@polygonlabs/meta/network/${path}`), 'utf8'));
+}
+const mainnetInfo = readInfo('mainnet/v1/index.json');
+const amoyInfo = readInfo('testnet/amoy/index.json');
+
 /**
  * Pins the address-index parsing contract against `@polygonlabs/meta`'s
- * generated `info` snapshots — which are codegenned from the SAME
- * `network/` JSON files the live CDN serves (both live in the
- * `0xPolygon/static` repo). This is the fixture layer of the go-live
+ * `network/` JSON files — the SAME files the live CDN serves (both live in
+ * the `0xPolygon/static` repo). This is the fixture layer of the go-live
  * fix for the Cluster-1 blocker: the 1.0 rewrite shipped a parser for
  * a FLAT index shape that never existed on the wire, so `POSClient.init`
  * failed on both networks. The parser must read the legacy NESTED
