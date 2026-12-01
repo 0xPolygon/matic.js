@@ -14,7 +14,9 @@
  * the live head of the default branch, then validates the contents of every
  * file (see checks.mjs), not just the paths. Base files are read from this
  * run's own checkout, which is why the job must not check out a ref the
- * artifact chose.
+ * artifact chose. The pull request body is not read from the artifact at
+ * all: it is rendered here from the validated files and the base checkout
+ * (see render.mjs), so no prose from the artifact reaches GitHub.
  *
  * It never merges, approves, marks ready, deletes a branch or comments. A
  * branch a person has touched, or a pull request a person closed, is left
@@ -104,7 +106,6 @@ module.exports = async ({ github, context, core }) => {
   const botLogin = `${slug}[bot]`;
   const manifest = readManifest(out);
   const { branch, baseSha, title, labels, changed, deleted } = manifest;
-  const body = readRegular(join(out, 'pr-body.md')).toString('utf8');
   const defaultBranch = context.payload.repository?.default_branch ?? 'master';
 
   // Nothing below may write until the base is proven: the live head is read
@@ -112,6 +113,7 @@ module.exports = async ({ github, context, core }) => {
   const { checkArtifact, checkBase } = await import(
     pathToFileURL(join(__dirname, 'checks.mjs')).href
   );
+  const { renderPrBody } = await import(pathToFileURL(join(__dirname, 'render.mjs')).href);
   const { data: live } = await github.rest.git.getRef({
     owner,
     repo,
@@ -120,9 +122,10 @@ module.exports = async ({ github, context, core }) => {
   // Read each file once: the bytes that are checked are the bytes committed.
   const files = changed.map((path) => ({ path, buffer: readRegular(join(out, 'files', path)) }));
   const bufferOf = new Map(files.map(({ path, buffer }) => [path, buffer]));
+  let body;
   try {
     checkBase({ baseSha, contextSha: context.sha, liveHead: live.object.sha });
-    checkArtifact({
+    const checked = checkArtifact({
       manifest,
       readNew: (path) => {
         const buffer = bufferOf.get(path);
@@ -134,6 +137,14 @@ module.exports = async ({ github, context, core }) => {
         return text;
       },
       readBase: readBaseText
+    });
+    // Rendering validates every name and type it interpolates, so a hostile
+    // value fails here, before the first write, like any other check.
+    body = renderPrBody({
+      from: checked.from,
+      to: checked.target,
+      bump: checked.bump,
+      contracts: checked.contracts
     });
   } catch (err) {
     core.setFailed(`Meta sync wrote nothing: ${err.message}`);

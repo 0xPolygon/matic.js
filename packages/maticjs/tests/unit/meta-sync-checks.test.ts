@@ -26,13 +26,22 @@ interface ChecksModule {
   checkPackageJson: (params: { baseText: string; newText: string; target: string }) => void;
   checkLockfile: (params: { baseText: string; newText: string; target: string }) => void;
   checkAbiFile: (params: { path: string; text: string; baseText: string }) => void;
-  checkChangeset: (params: { path: string; text: string; target: string }) => void;
+  checkChangeset: (params: { path: string; text: string; target: string; bump: string }) => void;
+  readBaseMetaVersion: (params: { lockText: string }) => string;
   checkManifest: (params: { manifest: Manifest }) => { target: string };
   checkArtifact: (params: {
     manifest: Manifest;
     readNew: (path: string) => string;
     readBase: (path: string) => string | null;
-  }) => void;
+  }) => {
+    target: string;
+    from: string;
+    bump: 'empty' | 'patch' | 'minor';
+    contracts: { name: string; summary: { added: { signature: string }[] } }[];
+  };
+}
+interface RenderModule {
+  renderChangeset: (params: { target: string; bump: string }) => string;
 }
 
 const checksUrl = new URL('../../../../.github/scripts/meta-sync/checks.mjs', import.meta.url).href;
@@ -43,8 +52,12 @@ const {
   checkChangeset,
   checkLockfile,
   checkManifest,
-  checkPackageJson
+  checkPackageJson,
+  readBaseMetaVersion
 }: ChecksModule = await import(checksUrl);
+const { renderChangeset }: RenderModule = await import(
+  new URL('../../../../.github/scripts/meta-sync/render.mjs', import.meta.url).href
+);
 
 const TARGET = '1.2.0';
 const SHA_A = 'a'.repeat(40);
@@ -388,25 +401,78 @@ describe('checkAbiFile', () => {
 
 describe('checkChangeset', () => {
   const path = '.changeset/meta-sync-1-2-0.md';
-  const accept = (text: string) => checkChangeset({ path, text, target: TARGET });
-  it('accepts empty, patch and minor front matter', () => {
-    expect(() => accept('---\n---\n')).not.to.throw();
-    expect(() => accept("---\n'@polygonlabs/maticjs': patch\n---\n\nBody.\n")).not.to.throw();
-    expect(() => accept("---\n'@polygonlabs/maticjs': minor\n---\n\nBody.\n")).not.to.throw();
+  const accept = ({ text, bump }: { text: string; bump: string }) =>
+    checkChangeset({ path, text, target: TARGET, bump });
+  it('accepts the text rendered for the derived bump, and only that', () => {
+    for (const bump of ['empty', 'patch', 'minor']) {
+      expect(() =>
+        accept({ text: renderChangeset({ target: TARGET, bump }), bump })
+      ).not.to.throw();
+    }
   });
-  it('rejects major', () => {
-    expect(() => accept("---\n'@polygonlabs/maticjs': major\n---\n\nBody.\n")).to.throw();
+  it('rejects a body that differs from the rendered one by a single byte', () => {
+    const text = renderChangeset({ target: TARGET, bump: 'patch' });
+    for (const tampered of [
+      text.replace('ABIs', 'ABls'),
+      `${text}\n`,
+      text.slice(0, -1),
+      text.replace('1.2.0', '1.2.1'),
+      text.replace('---\n\n', '---\n \n')
+    ]) {
+      expect(tampered).not.equal(text);
+      expect(() => accept({ text: tampered, bump: 'patch' })).to.throw(
+        /not the changeset rendered/
+      );
+    }
   });
-  it('rejects another package or extra entries', () => {
-    expect(() => accept("---\n'@polygonlabs/other': patch\n---\n")).to.throw();
+  it('rejects free text, a link or a mention after valid front matter', () => {
+    const text = renderChangeset({ target: TARGET, bump: 'minor' });
+    for (const extra of [
+      '@everyone\n',
+      '[x](https://evil.example)\n',
+      '![i](https://evil.example/i.png)\n'
+    ]) {
+      expect(() => accept({ text: `${text}\n${extra}`, bump: 'minor' })).to.throw(
+        /not the changeset rendered/
+      );
+    }
+  });
+  it('rejects a level that is not the one derived from the ABI files', () => {
+    const patch = renderChangeset({ target: TARGET, bump: 'patch' });
+    expect(() => accept({ text: patch, bump: 'minor' })).to.throw(/minor bump/);
+    expect(() => accept({ text: '---\n---\n', bump: 'patch' })).to.throw(/patch bump/);
+    expect(() => accept({ text: patch, bump: 'empty' })).to.throw(/empty bump/);
+  });
+  it('rejects major and another package', () => {
+    const bump = 'minor';
+    const text = renderChangeset({ target: TARGET, bump });
+    expect(() => accept({ text: text.replace('minor', 'major'), bump })).to.throw();
     expect(() =>
-      accept("---\n'@polygonlabs/maticjs': patch\n'@polygonlabs/other': patch\n---\n")
+      accept({ text: text.replace('@polygonlabs/maticjs', '@polygonlabs/other'), bump })
     ).to.throw();
   });
   it('rejects a file name for another target', () => {
     expect(() =>
-      checkChangeset({ path: '.changeset/meta-sync-9-9-9.md', text: '---\n---\n', target: TARGET })
+      checkChangeset({
+        path: '.changeset/meta-sync-9-9-9.md',
+        text: '---\n---\n',
+        target: TARGET,
+        bump: 'empty'
+      })
     ).to.throw(/not the changeset file/);
+  });
+});
+
+describe('readBaseMetaVersion', () => {
+  it('reads the version the base lockfile resolves', () => {
+    expect(readBaseMetaVersion({ lockText: LOCK_BASE })).to.equal('1.1.1');
+  });
+  it('refuses a resolved value that is not a plain version', () => {
+    const lockText = LOCK_BASE.replace(
+      'version: 1.1.1\n      vitest',
+      'version: 1.1.1 @everyone\n      vitest'
+    );
+    expect(() => readBaseMetaVersion({ lockText })).to.throw(/plain version/);
   });
 });
 
@@ -477,9 +543,11 @@ describe('checkManifest', () => {
 });
 
 describe('checkArtifact', () => {
+  const NEW_ABI = [...ABI, { type: 'function', name: 'g', inputs: [], outputs: [] }];
+  const newAbiText = renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi: NEW_ABI });
   const files: Record<string, string> = {
-    '.changeset/meta-sync-1-2-0.md': '---\n---\n',
-    [ABI_PATH]: abiText,
+    '.changeset/meta-sync-1-2-0.md': renderChangeset({ target: TARGET, bump: 'patch' }),
+    [ABI_PATH]: newAbiText,
     'packages/maticjs/package.json': packageJsonFor(`^${TARGET}`),
     'pnpm-lock.yaml': lockfile({ version: TARGET })
   };
@@ -497,8 +565,54 @@ describe('checkArtifact', () => {
       readNew: (path) => newFiles[path] ?? '',
       readBase: (path) => base[path] ?? null
     });
-  it('accepts a complete genuine bump', () => {
-    expect(() => run()).not.to.throw();
+  const withoutAbi = (): Manifest => ({
+    ...MANIFEST,
+    changed: MANIFEST.changed.filter((p) => p !== ABI_PATH)
+  });
+  it('accepts a complete genuine bump and returns what the body is rendered from', () => {
+    const checked = run();
+    expect(checked.target).to.equal(TARGET);
+    expect(checked.from).to.equal('1.1.1');
+    expect(checked.bump).to.equal('patch');
+    expect(checked.contracts.map((c) => c.name)).to.deep.equal(['ChildERC20']);
+    expect(checked.contracts[0]?.summary.added).to.deep.equal([
+      { kind: 'function', signature: 'g()' }
+    ]);
+  });
+  it('derives an empty bump when no ABI file changed, and refuses a changeset that disagrees', () => {
+    const noAbi = { ...files, '.changeset/meta-sync-1-2-0.md': '---\n---\n' };
+    expect(run({ manifest: withoutAbi(), newFiles: noAbi }).bump).to.equal('empty');
+    expect(() => run({ manifest: withoutAbi() })).to.throw(/empty bump/);
+  });
+  it('derives minor from a removed item and refuses the patch changeset the artifact carries', () => {
+    const removed = renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi: [] });
+    const newFiles = { ...files, [ABI_PATH]: removed };
+    expect(() => run({ newFiles })).to.throw(/minor bump/);
+    const minor = renderChangeset({ target: TARGET, bump: 'minor' });
+    expect(
+      run({ newFiles: { ...newFiles, '.changeset/meta-sync-1-2-0.md': minor } }).bump
+    ).to.equal('minor');
+  });
+  it('refuses an ABI file that is listed as changed but equals the base file', () => {
+    expect(() => run({ newFiles: { ...files, [ABI_PATH]: abiText } })).to.throw(
+      /equals the base file/
+    );
+  });
+  it('refuses a new ABI file whose names or types would reach the pull request body', () => {
+    for (const hostile of [
+      { type: 'function', name: '@everyone', inputs: [], outputs: [] },
+      {
+        type: 'function',
+        name: 'f',
+        inputs: [{ name: 'a', type: '[x](https://evil.example)' }],
+        outputs: []
+      }
+    ]) {
+      const text = renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi: [hostile] });
+      expect(() => run({ newFiles: { ...files, [ABI_PATH]: text } })).to.throw(
+        /identifier|type grammar/
+      );
+    }
   });
   it('rejects an ABI file that does not exist in the base', () => {
     const path = 'packages/maticjs/src/abi/Brand.ts';
@@ -521,6 +635,6 @@ describe('checkArtifact', () => {
     ).to.throw(/exactly one changeset/);
   });
   it('rejects a tampered file inside an otherwise valid artifact', () => {
-    expect(() => run({ newFiles: { ...files, [ABI_PATH]: `${abiText}// extra\n` } })).to.throw();
+    expect(() => run({ newFiles: { ...files, [ABI_PATH]: `${newAbiText}// extra\n` } })).to.throw();
   });
 });

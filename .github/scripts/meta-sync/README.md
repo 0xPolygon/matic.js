@@ -12,15 +12,17 @@ The work is split in two jobs. `prepare` handles a package that was published
 minutes ago, so it holds no secret and no repository write permission, and it
 runs none of that package's code (see "Trust boundary"). It still holds a
 read-only token and the Actions runtime token (artifact upload, cache writes),
-and the package's files are untrusted data, so everything it produces,
-including the pull request body and changeset text, is treated as untrusted
-and `open-pr` validates it before the App token is minted.
+and the package's files are untrusted data, so everything it produces is
+treated as untrusted and `open-pr` validates it before the App token is
+minted. The pull request body and the changeset text are not taken from it at
+all: `open-pr` renders them itself from validated data.
 
 - `prepare` has `contents: read`, no secret, no repository write permission
   and no restored cache. It runs `prepare.mjs`, which
   checks the new meta release's provenance, installs it, regenerates the ABIs, diffs them with
   `packages/maticjs/scripts/abi-diff.mjs`, and writes an artifact: a manifest,
-  the pull request body and the changed files. The artifact is uploaded with
+  a pull request body (for reading locally; `open-pr` never reads it) and the
+  changed files. The artifact is uploaded with
   `include-hidden-files: true`; without it the `.changeset` file is silently
   dropped.
 - `open-pr` runs only when `prepare` found a bump (`changed=true`) that is
@@ -76,9 +78,20 @@ hostile:
   in the three meta entries (integrity-only, empty snapshot), each ABI file
   must be exactly what `generate-abis.ts` writes (both use
   `packages/maticjs/scripts/abi-file-format.mjs`), naming the same meta
-  module in its header as the base file, and free of `__proto__` keys, and the title, labels and
-  changeset must be the fixed shapes `prepare.mjs` emits, with a stable
-  target and no `major`. Anything else fails the run before the first write.
+  module in its header as the base file, and free of `__proto__` keys, and the title and labels
+  must be the fixed shapes `prepare.mjs` emits, with a stable target. An ABI
+  file that equals its base file is refused. Anything else fails the run before
+  the first write.
+- It writes only text it rendered itself (`render.mjs`). It never reads the
+  artifact's `pr-body.md`, and the changeset must equal, byte for byte, what
+  `renderChangeset` produces for the target and for the level `open-pr`
+  derived from the ABI files, so no free text can ride in either. The body is
+  rendered from fixed wording plus validated values: the target, the version
+  the base lockfile resolves, the names of the changed ABI files, and a
+  per-contract summary computed by comparing each base ABI (from the checkout)
+  with the new one. Every interpolated name and type must match a strict
+  Solidity identifier or type grammar and is written inside backticks; a value
+  that does not match fails the run rather than being escaped.
 
 The `meta-sync` environment adds a human gate. Only `open-pr` names it, so the
 App secrets live there and are invisible to `prepare` and to any other job.
@@ -98,10 +111,10 @@ Most meta releases change nothing this SDK depends on, and a pull request for
 each one is review time spent on noise. `prepare.mjs` therefore computes
 `relevant`, true when any of these holds:
 
-- a removed or changed ABI item is referenced in the SDK source (the pull
-  request body's "Items the SDK source refers to");
-- a hand-carried fragment is now published (the body's "Hand-carried
-  fragments now published"), so it can be folded in;
+- a removed or changed ABI item is referenced in the SDK source (the
+  "Items the SDK source refers to" section of `prepare.mjs`'s own report);
+- a hand-carried fragment is now published (its "Hand-carried fragments now
+  published" section), so it can be folded in;
 - one of the nine proxy or token addresses the live address-index test
   compares (`RootChainManagerProxy`, the four predicate proxies,
   `RootChainProxy`, `StakeManagerProxy`, `Tokens.MaticToken`,
@@ -113,7 +126,9 @@ each one is review time spent on noise. `prepare.mjs` therefore computes
 scheduled runs) opens a pull request only when `relevant` is true; `any`
 opens one for every bump. When a real bump is not relevant the run is green,
 opens nothing, needs no App secret, and writes the ABI summary and the reason
-to the job summary. An opened pull request lists which reasons fired.
+to the job summary. The reasons are computed by the untrusted job and the
+pull request body is rendered by `open-pr`, so they appear in the job log and
+not in the pull request.
 
 The consequence: with the default, a non-relevant meta release is not pulled
 in. The installed meta stays behind, and the live address-index test reports
@@ -146,20 +161,30 @@ commit is authored by the App.
 
 The script never merges, approves, marks ready, deletes a branch or comments.
 
-## The changeset and the warning in the pull request
+## The changeset and the pull request body
 
-The changeset is empty when only the devDependency and the lockfile moved.
-When anything under `src/abi` changed it is `minor` for `@polygonlabs/maticjs`
-if the diff removes or changes an item in a vendored ABI (or drops a whole
-contract), and `patch` if it only adds items or changes format. The ABIs are
-the package's public `./abi` export, so a removed or changed item breaks a
+`open-pr` derives the changeset level itself from the ABI files. The
+changeset is empty when no file under `src/abi` changed, `minor` for
+`@polygonlabs/maticjs` if a removed or changed item is found in a vendored ABI,
+and `patch` if items were only added or the format changed. Items are matched
+by type, name and input types, the way `abi-diff.mjs` matches them. The ABIs
+are the package's public `./abi` export, so a removed or changed item breaks a
 consumer who used it; the major version is reserved for the SDK's own API, so
 the automation never picks `major`. A person may still adjust the level.
 
-When the pull request body shows "Needs a decision before merge", a removed or
-changed ABI item matches a name the SDK source uses. A person must read the
-listed items, fix the calling code or confirm it is unaffected, and confirm the
-changeset level.
+The changeset body is one fixed sentence naming the target version plus one
+fixed sentence for the level. The pull request body lists the changed ABI
+files with counts and, per contract, the added, removed and changed items as
+signatures without selectors or topic hashes (computing them needs a keccak
+implementation, and this job installs nothing). It lists at most 100 items and
+counts the rest. It shows no mentions, links or images, because none of its
+text comes from the artifact.
+
+When the level is `minor`, the body carries a note asking a person to check
+whether the SDK source uses a removed or changed item. The scan that finds
+those items needs keccak hashing for events and runs only in the untrusted job, so it
+is no longer part of the pull request; read it in `prepare.mjs`'s report or
+run it locally.
 
 ## Running it locally
 

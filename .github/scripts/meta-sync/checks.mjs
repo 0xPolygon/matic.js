@@ -17,6 +17,7 @@
 // nothing, so only the checkout's own files can be imported.
 // eslint-disable-next-line import-x/no-relative-packages
 import { parseAbiFile, renderAbiFile } from '../../../packages/maticjs/scripts/abi-file-format.mjs';
+import { deriveBump, renderChangeset, summarizeAbiChange } from './render.mjs';
 
 const META = '@polygonlabs/meta';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
@@ -52,7 +53,9 @@ export const checkBase = ({ baseSha, contextSha, liveHead }) => {
   if (!COMMIT.test(baseSha ?? '')) fail('The manifest base is not a commit id');
   if (baseSha !== contextSha) fail('The artifact base is not the commit this run checked out');
   if (baseSha !== liveHead) {
-    fail('The artifact base is not the current head of the default branch; start a new run (re-running reuses the old commit)');
+    fail(
+      'The artifact base is not the current head of the default branch; start a new run (re-running reuses the old commit)'
+    );
   }
 };
 
@@ -252,17 +255,29 @@ export const checkAbiFile = ({ path, text, baseText }) => {
 };
 
 /**
- * Front matter must be empty, or one patch/minor bump for this package: the
- * automation never releases a major, and never another package. The file
- * name must carry the target so a changeset cannot masquerade as another.
+ * The changeset must be exactly the text `renderChangeset` writes for this
+ * target and the bump derived from the ABI files, front matter and body
+ * alike: the body is published to the changelog, so no word of it may come
+ * from the artifact. The file name must carry the target so a changeset
+ * cannot masquerade as another.
  */
-export const checkChangeset = ({ path, text, target }) => {
+export const checkChangeset = ({ path, text, target, bump }) => {
   requireTarget({ target });
   const expected = `.changeset/meta-sync-${target.replaceAll('.', '-')}.md`;
   if (path !== expected) fail(`${path} is not the changeset file for ${target} (${expected})`);
-  if (!/^---\n(?:'@polygonlabs\/maticjs': (?:patch|minor)\n)?---\n/.test(text)) {
-    fail(`${path} front matter is not empty or a patch/minor bump of @polygonlabs/maticjs`);
+  if (text !== renderChangeset({ target, bump })) {
+    fail(`${path} is not the changeset rendered for a ${bump} bump to ${target}`);
   }
+};
+
+const BASE_VERSION = /^ {8}version: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?)$/;
+
+/** The meta version the base lockfile resolves, for the pull request body. */
+export const readBaseMetaVersion = ({ lockText }) => {
+  const { importerPiece } = splitLockfile({ text: lockText, label: 'base' });
+  const match = BASE_VERSION.exec(importerPiece[2] ?? '');
+  if (!match) fail(`The base ${LOCKFILE} does not resolve ${META} to a plain version`);
+  return match[1];
 };
 
 /** Manifest fields prepare.mjs derives from the target, re-derived here. */
@@ -295,6 +310,11 @@ export const checkManifest = ({ manifest }) => {
  * Runs every content check over the artifact. `readNew` returns the artifact
  * bytes of a changed path; `readBase` returns the trusted checkout's text
  * for a path, or null when it does not exist there.
+ *
+ * Returns what the pull request is rendered from: the target, the base
+ * version, the per-file ABI summaries and the bump derived from them. All of
+ * it comes from validated files and the trusted base, never from the
+ * artifact's own prose.
  */
 export const checkArtifact = ({ manifest, readNew, readBase }) => {
   const { target } = checkManifest({ manifest });
@@ -304,19 +324,35 @@ export const checkArtifact = ({ manifest, readNew, readBase }) => {
     return text;
   };
   const changesets = [];
+  const contracts = [];
+  let from;
   for (const path of manifest.changed) {
     const text = readNew(path);
     if (path === PACKAGE_JSON) {
       checkPackageJson({ baseText: baseOf(path), newText: text, target });
     } else if (path === LOCKFILE) {
-      checkLockfile({ baseText: baseOf(path), newText: text, target });
+      const baseText = baseOf(path);
+      checkLockfile({ baseText, newText: text, target });
+      from = readBaseMetaVersion({ lockText: baseText });
     } else if (path.startsWith(ABI_DIR)) {
+      const baseText = baseOf(path);
       // A new contract needs a generator change, which is not on this path.
-      checkAbiFile({ path, text, baseText: baseOf(path) });
+      checkAbiFile({ path, text, baseText });
+      // The generator writes only files whose bytes changed, so an unchanged
+      // file in the list means the artifact is not what it claims to be.
+      if (text === baseText) fail(`${path} is listed as changed but equals the base file`);
+      contracts.push({
+        name: path.slice(ABI_DIR.length, -'.ts'.length),
+        summary: summarizeAbiChange({ baseText, newText: text })
+      });
     } else {
-      checkChangeset({ path, text, target });
-      changesets.push(path);
+      changesets.push({ path, text });
     }
   }
   if (changesets.length !== 1) fail('A meta bump carries exactly one changeset file');
+  // The level comes from the diff computed here, not from the artifact.
+  const bump = deriveBump({ contracts });
+  const [{ path, text }] = changesets;
+  checkChangeset({ path, text, target, bump });
+  return { target, from, bump, contracts };
 };

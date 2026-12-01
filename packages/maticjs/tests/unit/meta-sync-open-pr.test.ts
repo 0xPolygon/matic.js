@@ -10,6 +10,8 @@ import { dirname, join } from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { renderAbiFile } from '../../scripts/abi-file-format.mjs';
+
 interface Params {
   github: object;
   context: object;
@@ -18,6 +20,11 @@ interface Params {
 const openPrUrl = new URL('../../../../.github/scripts/meta-sync/open-pr.cjs', import.meta.url)
   .href;
 const { default: openPr }: { default: (params: Params) => Promise<void> } = await import(openPrUrl);
+const {
+  renderChangeset
+}: { renderChangeset: (params: { target: string; bump: string }) => string } = await import(
+  new URL('../../../../.github/scripts/meta-sync/render.mjs', import.meta.url).href
+);
 
 const TARGET = '1.2.0';
 const BASE = 'a'.repeat(40);
@@ -26,6 +33,11 @@ const BRANCH = 'automation/meta-sync';
 const CHANGESET = '.changeset/meta-sync-1-2-0.md';
 const PACKAGE_JSON = 'packages/maticjs/package.json';
 const LOCKFILE = 'pnpm-lock.yaml';
+const ABI_PATH = 'packages/maticjs/src/abi/ChildERC20.ts';
+const SPECIFIER = '@polygonlabs/meta/abi/mainnet/v1/pos/ChildERC20';
+const fn = (name: string) => ({ type: 'function', name, inputs: [], outputs: [] });
+const abiFile = (abi: unknown[]) =>
+  renderAbiFile({ specifier: SPECIFIER, name: 'ChildERC20', abi });
 
 const packageJson = (range: string) =>
   `{\n  "devDependencies": {\n    "@polygonlabs/meta": "${range}"\n  }\n}\n`;
@@ -59,7 +71,7 @@ const manifest = {
   deleted: []
 };
 const artifactFiles: Record<string, string | Buffer> = {
-  [CHANGESET]: '---\n---\n',
+  [CHANGESET]: renderChangeset({ target: TARGET, bump: 'empty' }),
   [PACKAGE_JSON]: packageJson(`^${TARGET}`),
   [LOCKFILE]: lockfile(TARGET)
 };
@@ -77,7 +89,9 @@ const stage = ({
   const out = join(scratch, `out-${counter}`);
   mkdirSync(out);
   writeFileSync(join(out, 'manifest.json'), JSON.stringify({ ...manifest, ...manifestFields }));
-  writeFileSync(join(out, 'pr-body.md'), 'body');
+  // Free text that would notify everyone and load a remote image if it were
+  // ever published; the script must not read this file.
+  writeFileSync(join(out, 'pr-body.md'), '@everyone ![x](https://evil.example/x.png)');
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(out, 'files', path)), { recursive: true });
     writeFileSync(join(out, 'files', path), content);
@@ -95,13 +109,15 @@ const failure = (run: Promise<void>) =>
 // Set per test: makes GitHub reject the guarded ref update.
 let casFails = false;
 
-const mocks = () => {
+const mocks = ({ branchExists = true }: { branchExists?: boolean } = {}) => {
   const github = {
     rest: {
       git: {
-        getRef: vi.fn(async ({ ref }: { ref: string }) => ({
-          data: { object: { sha: ref === 'heads/master' ? BASE : HEAD } }
-        })),
+        getRef: vi.fn(async ({ ref }: { ref: string }) => {
+          if (ref === `heads/${BRANCH}` && !branchExists)
+            throw Object.assign(new Error('Not Found'), { status: 404 });
+          return { data: { object: { sha: ref === 'heads/master' ? BASE : HEAD } } };
+        }),
         createRef: vi.fn()
       },
       repos: {
@@ -118,7 +134,9 @@ const mocks = () => {
       },
       pulls: {
         list: vi.fn(),
-        create: vi.fn(async () => ({ data: { number: 7 } })),
+        create: vi.fn<(params: { body: string }) => Promise<object>>(async () => ({
+          data: { number: 7 }
+        })),
         update: vi.fn()
       },
       issues: { addLabels: vi.fn() }
@@ -145,6 +163,8 @@ beforeAll(() => {
   mkdirSync(join(root, 'packages/maticjs'), { recursive: true });
   writeFileSync(join(root, PACKAGE_JSON), packageJson('^1.1.1'));
   writeFileSync(join(root, LOCKFILE), lockfile('1.1.1'));
+  mkdirSync(join(root, 'packages/maticjs/src/abi'), { recursive: true });
+  writeFileSync(join(root, ABI_PATH), abiFile([fn('f')]));
   process.chdir(root);
   process.env.META_SYNC_APP_SLUG = 'app';
 });
@@ -207,6 +227,56 @@ describe('open-pr.cjs refusals', () => {
     expect(core.setFailed.mock.calls[0]?.[0]).match(/not valid UTF-8/);
     expect(github.graphql.mock.calls).to.have.length(0);
     expect(github.rest.git.createRef.mock.calls).to.have.length(0);
+  });
+});
+
+describe('open-pr.cjs rendering what it publishes', () => {
+  const withAbi = ({ abi, changeset }: { abi: unknown[]; changeset: string }) => ({
+    // `from` is the artifact's own claim; the body must use the base lockfile's version.
+    manifestFields: { changed: [CHANGESET, ABI_PATH, PACKAGE_JSON, LOCKFILE], from: '@everyone' },
+    files: { ...artifactFiles, [ABI_PATH]: abiFile(abi), [CHANGESET]: changeset }
+  });
+
+  it('opens the pull request with a body rendered from validated data, not the artifact body', async () => {
+    stage(
+      withAbi({
+        abi: [fn('f'), fn('g')],
+        changeset: renderChangeset({ target: TARGET, bump: 'patch' })
+      })
+    );
+    const { github, core, run } = mocks({ branchExists: false });
+    await run();
+    expect(core.setFailed.mock.calls).to.have.length(0);
+    const created = github.rest.pulls.create.mock.calls[0]?.[0];
+    expect(created).property('body').contain('from `1.1.1` to `1.2.0`');
+    expect(created).property('body').contain('- `function g()`');
+    expect(created).property('body').not.contain('@everyone');
+    expect(created).property('body').not.contain('evil.example');
+  });
+
+  it('refuses a changeset whose body is not the rendered one, writing nothing', async () => {
+    const text = renderChangeset({ target: TARGET, bump: 'patch' });
+    stage(withAbi({ abi: [fn('f'), fn('g')], changeset: `${text}\n@everyone\n` }));
+    const { github, core, run } = mocks({ branchExists: false });
+    await run();
+    expect(core.setFailed.mock.calls[0]?.[0]).match(/not the changeset rendered/);
+    expect(github.graphql.mock.calls).to.have.length(0);
+    expect(github.rest.git.createRef.mock.calls).to.have.length(0);
+    expect(github.rest.pulls.create.mock.calls).to.have.length(0);
+  });
+
+  it('refuses a new ABI file with a name that is not an identifier, writing nothing', async () => {
+    stage(
+      withAbi({
+        abi: [fn('f'), fn('@everyone')],
+        changeset: renderChangeset({ target: TARGET, bump: 'patch' })
+      })
+    );
+    const { github, core, run } = mocks({ branchExists: false });
+    await run();
+    expect(core.setFailed.mock.calls[0]?.[0]).match(/identifier/);
+    expect(github.rest.git.createRef.mock.calls).to.have.length(0);
+    expect(github.rest.pulls.create.mock.calls).to.have.length(0);
   });
 });
 

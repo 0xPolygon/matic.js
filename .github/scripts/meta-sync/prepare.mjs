@@ -32,6 +32,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { renderChangeset } from './render.mjs';
+
 const META = '@polygonlabs/meta';
 const REGISTRY = 'https://registry.npmjs.org';
 const PACKAGE_DIR = 'packages/maticjs';
@@ -419,26 +421,6 @@ export const buildPrBody = ({ markdown, openWhen, reasons }) => {
 export const buildSkipSummary = ({ markdown, from, to }) =>
   `${markdown.trimEnd()}\n\nNo pull request was opened for ${META} ${from} -> ${to}: nothing in it is referenced by the SDK source, no hand-carried fragment is now published and no proxy or token address changed. Dispatch with open_when=any to pull it in anyway.\n`;
 
-const MAX_SIGNATURES = 12;
-
-const changesetLines = ({ name, result }) => {
-  const total = result.added.length + result.removed.length + result.changed.length;
-  const out = [
-    `- \`${name}\`: ${result.added.length} added, ${result.removed.length} removed, ${result.changed.length} changed`
-  ];
-  const shown = [];
-  for (const [label, items] of [
-    ['added', result.added],
-    ['removed', result.removed],
-    ['changed', result.changed]
-  ]) {
-    for (const item of items) shown.push(`${label} \`${item.kind} ${item.signature}\``);
-  }
-  out.push(...shown.slice(0, MAX_SIGNATURES).map((line) => `  - ${line}`));
-  if (total > MAX_SIGNATURES) out.push(`  - and ${total - MAX_SIGNATURES} more`);
-  return out;
-};
-
 /**
  * `minor` when the diff removes or changes any item in a vendored ABI, or
  * drops a whole contract; `patch` otherwise. Never `major`.
@@ -459,34 +441,11 @@ export const changesetLevel = ({ diff }) => {
 /**
  * Changeset text. Empty when no published file moved: only a devDependency
  * and the lockfile changed, so there is nothing to release. Otherwise the
- * level comes from `changesetLevel`. The first body line is prose, not a
- * heading: the changelog prefixes it with a commit hash.
+ * level comes from `changesetLevel`. The text itself is `renderChangeset`,
+ * which the pull-request step also uses to check the file it commits.
  */
-export const buildChangeset = ({ target, abiChanged, diff }) => {
-  if (!abiChanged) return '---\n---\n';
-  const lines = [
-    '---',
-    `'@polygonlabs/maticjs': ${changesetLevel({ diff })}`,
-    '---',
-    '',
-    `Update the vendored contract ABIs to \`${META}\` ${target}.`,
-    ''
-  ];
-  if (diff) {
-    for (const name of diff.onlyAfter) lines.push(`- Added the \`${name}\` ABI`);
-    for (const name of diff.onlyBefore) lines.push(`- Removed the \`${name}\` ABI`);
-    let formatOnly = 0;
-    for (const [name, result] of Object.entries(diff.contracts)) {
-      const total = result.added.length + result.removed.length + result.changed.length;
-      if (total > 0) lines.push(...changesetLines({ name, result }));
-      else if (result.formatOnly > 0) formatOnly += 1;
-    }
-    if (formatOnly > 0)
-      lines.push(`- ${formatOnly} contract ABI(s) reformatted with no callable change`);
-    lines.push('');
-  }
-  return lines.join('\n');
-};
+export const buildChangeset = ({ target, abiChanged, diff }) =>
+  renderChangeset({ target, bump: abiChanged ? changesetLevel({ diff }) : 'empty' });
 
 export const changesetPath = ({ target }) =>
   `.changeset/meta-sync-${target.replaceAll('.', '-')}.md`;

@@ -1,0 +1,51 @@
+{
+  "StakeManager": {
+    "base": [
+      {"type":"function","name":"confirmAuctionBid","inputs":[{"name":"validatorId","type":"uint256","internalType":"uint256"},{"name":"heimdallFee","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"decreaseValidatorDelegatedAmount","inputs":[{"name":"validatorId","type":"uint256","internalType":"uint256"},{"name":"amount","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"dethroneAndStake","inputs":[{"name":"auctionUser","type":"address","internalType":"address"},{"name":"heimdallFee","type":"uint256","internalType":"uint256"},{"name":"validatorId","type":"uint256","internalType":"uint256"},{"name":"auctionAmount","type":"uint256","internalType":"uint256"},{"name":"acceptDelegation","type":"bool","internalType":"bool"},{"name":"signerPubkey","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"extensionCode","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+      {"type":"function","name":"initialize","inputs":[{"name":"_registry","type":"address","internalType":"address"},{"name":"_rootchain","type":"address","internalType":"address"},{"name":"_token","type":"address","internalType":"address"},{"name":"_NFTContract","type":"address","internalType":"address"},{"name":"_stakingLogger","type":"address","internalType":"address"},{"name":"_validatorShareFactory","type":"address","internalType":"address"},{"name":"_governance","type":"address","internalType":"address"},{"name":"_owner","type":"address","internalType":"address"},{"name":"_extensionCode","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"initializePOL","inputs":[{"name":"_tokenNew","type":"address","internalType":"address"},{"name":"_migration","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"migrateValidatorsData","inputs":[{"name":"validatorIdFrom","type":"uint256","internalType":"uint256"},{"name":"validatorIdTo","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"reinitialize","inputs":[{"name":"_NFTContract","type":"address","internalType":"address"},{"name":"_stakingLogger","type":"address","internalType":"address"},{"name":"_validatorShareFactory","type":"address","internalType":"address"},{"name":"_extensionCode","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"setCurrentEpoch","inputs":[{"name":"_currentEpoch","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"setStakingToken","inputs":[{"name":"_token","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"slash","inputs":[{"name":"_slashingInfoList","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"nonpayable"},
+      {"type":"function","name":"startAuction","inputs":[{"name":"validatorId","type":"uint256","internalType":"uint256"},{"name":"amount","type":"uint256","internalType":"uint256"},{"name":"_acceptDelegation","type":"bool","internalType":"bool"},{"name":"_signerPubkey","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"stopAuctions","inputs":[{"name":"forNCheckpoints","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"unjail","inputs":[{"name":"validatorId","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"type":"function","name":"currentEpoch","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"}
+    ],
+    "new": [
+      {"name":"currentEpoch","type":"function","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"payable":false,"constant":true,"stateMutability":"view"},
+      {"name":"reinitializeValidatorState","type":"function","inputs":[{"name":"expectedIncrease","type":"uint256","internalType":"uint256"}],"outputs":[],"payable":false,"constant":false,"stateMutability":"nonpayable"}
+    ]
+  },
+  "StateReceiver": {
+    "base": [
+      {"constant":true,"inputs":[],"name":"SYSTEM_ADDRESS","outputs":[{"internalType":"address","name":"","type":"address"}],"payable":false,"stateMutability":"view","type":"function"},
+      {"constant":true,"inputs":[],"name":"lastStateId","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"payable":false,"stateMutability":"view","type":"function"},
+      {"constant":false,"inputs":[{"internalType":"uint256","name":"syncTime","type":"uint256"},{"internalType":"bytes","name":"recordBytes","type":"bytes"}],"name":"commitState","outputs":[{"internalType":"bool","name":"success","type":"bool"}],"payable":false,"stateMutability":"nonpayable","type":"function"},
+      {"constant":false,"inputs":[{"internalType":"uint256","name":"id","type":"uint256"},{"internalType":"bytes","name":"data","type":"bytes"}],"name":"onStateReceive","outputs":[],"payable":false,"stateMutability":"nonpayable","type":"function"}
+    ],
+    "new": [
+      {"type":"constructor","inputs":[{"name":"_rootSetter","type":"address","internalType":"address"}],"stateMutability":"nonpayable"},
+      {"name":"StateCommitted","type":"event","inputs":[{"name":"stateId","type":"uint256","indexed":true,"internalType":"uint256"},{"name":"success","type":"bool","indexed":false,"internalType":"bool"}],"anonymous":false},
+      {"name":"StateSyncReplay","type":"event","inputs":[{"name":"stateId","type":"uint256","indexed":true,"internalType":"uint256"}],"anonymous":false},
+      {"name":"SYSTEM_ADDRESS","type":"function","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+      {"name":"TREE_DEPTH","type":"function","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+      {"name":"commitState","type":"function","inputs":[{"name":"syncTime","type":"uint256","internalType":"uint256"},{"name":"recordBytes","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"success","type":"bool","internalType":"bool"}],"stateMutability":"nonpayable"},
+      {"name":"failedStateSyncs","type":"function","inputs":[{"name":"","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"bytes","internalType":"bytes"}],"stateMutability":"view"},
+      {"name":"failedStateSyncsRoot","type":"function","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+      {"name":"lastStateId","type":"function","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+      {"name":"leafCount","type":"function","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+      {"name":"nullifier","type":"function","inputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+      {"name":"replayCount","type":"function","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+      {"name":"replayFailedStateSync","type":"function","inputs":[{"name":"stateId","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"name":"replayHistoricFailedStateSync","type":"function","inputs":[{"name":"proof","type":"bytes32[16]","internalType":"bytes32[16]"},{"name":"leafIndex","type":"uint256","internalType":"uint256"},{"name":"stateId","type":"uint256","internalType":"uint256"},{"name":"receiver","type":"address","internalType":"address"},{"name":"data","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+      {"name":"rootSetter","type":"function","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+      {"name":"setRootAndLeafCount","type":"function","inputs":[{"name":"_root","type":"bytes32","internalType":"bytes32"},{"name":"_leafCount","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"}
+    ]
+  }
+}
