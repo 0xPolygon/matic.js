@@ -5,6 +5,8 @@
 //
 // The source is read through a function, so that a test can hand the facts a changed source
 // and see the fact fail.
+//
+// Its length is the list of facts in testFacts: each holds its own test on the source.
 import type { Node, SourceFile } from 'typescript';
 
 import {

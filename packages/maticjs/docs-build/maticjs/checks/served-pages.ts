@@ -16,7 +16,7 @@
 //  7. a heading or the title names a TypeScript kind (Classes, Interfaces, ...) [kind-heading];
 //  8. an "Advanced" section is not inside a collapsed group [advanced-collapsed];
 //  9. a type shown in a pill or a signature is a bare object, any, unknown or {} that is not
-//     listed, with its reason, in checks/acknowledged-types.json, or is cut short
+//     listed, with its reason, in maticjs/checks/acknowledged-types.json, or is cut short
 //     [bare-type, type-cut];
 // 10. two elements of a page have the same id, so a link to one lands on the other
 //     [duplicate-id];
@@ -35,6 +35,9 @@
 //
 // It also lists, without failing, every sentence with a word that often marks history or
 // a maintainer's note, for a person to read.
+//
+// Its length is the rules above: they read the HTML a server sends, which the built-page
+// rules do not see, so they cannot share those rules' code.
 import type { BlockProgram } from '../../lib/compile-blocks.ts';
 import type { Failure } from '../../lib/report.ts';
 import type { BuiltPageFacts, BuiltPageRule, BuiltPageView } from './built-page-rules.ts';

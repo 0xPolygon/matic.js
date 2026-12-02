@@ -21,6 +21,8 @@
 //      - it is on the list of sentences that are not about which options a method uses,
 //        each with its reason.
 //    A sentence none of these covers fails the build.
+//
+// Its length is the rules of parts 2 and 3: the phrasings the pages use, each with its test.
 import type { Failure } from '../../lib/report.ts';
 import type { FamilyTable, OptionPage } from './option-families.ts';
 import type { NoOptionsRow, OptionsRow } from './options-by-method.ts';

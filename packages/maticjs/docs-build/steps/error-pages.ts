@@ -12,11 +12,7 @@ import { readTypedocProject } from '../lib/typedoc-json.ts';
 import * as maticjsSite from '../maticjs/site.ts';
 import { findErrorsExample, outFiles, packageRoot, siteDir, srcDir } from '../paths.ts';
 
-const site: ErrorPagesSite = {
-  ...maticjsSite,
-  MAIN_MODULE: 'PoS bridge',
-  moduleShortName: (module) => module.replace(' bridge', '')
-};
+const site: ErrorPagesSite = maticjsSite;
 
 const write = async ({ file, text }: { file: string; text: string }): Promise<void> => {
   await mkdir(path.dirname(file), { recursive: true });

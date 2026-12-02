@@ -1,50 +1,33 @@
 // The steps of a build, in the order they must run: a later step reads what an earlier one
-// wrote. Each step names the TypeScript entry that runs it and, until that entry exists, the
-// script it replaces. Every argument is derived from paths.ts, as a path relative to the
-// package root, so the pages and tables the steps write do not depend on where the tool is
-// started from.
+// wrote. Each step names the TypeScript entry in steps/ that runs it; an entry takes no
+// arguments and reads its locations from paths.ts. The commands of TypeDoc and tsc get their
+// file arguments as paths relative to the package root, so what the steps write does not
+// depend on where the tool is started from.
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ExecResult } from './lib/exec.ts';
 import type { Step } from './lib/steps.ts';
 
-import { runEntryOrLegacy, runNode } from './lib/exec.ts';
-import { REFERENCE_SLUG_PREFIX } from './maticjs/site.ts';
+import { runNode } from './lib/exec.ts';
+import { EXCLUDED_CATEGORIES } from './maticjs/site.ts';
 import {
-  configFiles,
   examplesDir,
-  findErrorsExample,
   nodeEntry,
   outDir,
   outFiles,
   packageRoot,
   siteDir,
   toolRoot,
-  typedocConfig,
-  typescriptDir
+  typedocConfig
 } from './paths.ts';
 
 const rel = (file: string): string => path.relative(packageRoot, file);
-const inTool = (...parts: string[]): string => path.join(toolRoot, ...parts);
-
-const site = rel(siteDir);
-const tsDir = typescriptDir;
-const pkg = '.';
 
 // The categories the reference build leaves out: they have pages of their own, made from the
 // full build.
 const referenceOnlyArgs = [
-  '--excludeCategories',
-  'Checking errors',
-  '--excludeCategories',
-  'Operation errors',
-  '--excludeCategories',
-  'Condition errors',
-  '--excludeCategories',
-  'Error details',
-  '--excludeCategories',
-  'Expanded in place',
+  ...[...EXCLUDED_CATEGORIES].flatMap((category) => ['--excludeCategories', category]),
   '--linkCodeNames',
   rel(outFiles.errorLinks)
 ];
@@ -56,28 +39,21 @@ const typedocArgs = (json: string): string[] => [
   rel(json)
 ];
 
-// A step whose entry is in steps/ once it has been converted.
-const convertedStep = ({
+// The file under docs-build/ that runs a step. Node fails the step when the file is missing.
+export const stepEntry = (name: string): string => path.join(toolRoot, 'steps', name + '.ts');
+
+const entryStep = ({
   name,
   entry,
-  legacyScript,
-  legacyArgs,
-  entryArgs = []
+  args = []
 }: {
   name: string;
   entry: string;
-  legacyScript: string;
-  legacyArgs: readonly string[];
-  entryArgs?: readonly string[];
+  args?: readonly string[];
 }): Step => ({
   name,
-  command: ['node', 'docs-build/' + entry, ...entryArgs].join(' '),
-  run: () =>
-    runEntryOrLegacy({
-      entry: { script: inTool(entry), args: entryArgs },
-      legacy: { script: inTool(legacyScript), args: legacyArgs },
-      cwd: packageRoot
-    })
+  command: ['node', rel(stepEntry(entry)), ...args].join(' '),
+  run: () => runNode({ script: stepEntry(entry), args, cwd: packageRoot })
 });
 
 // Runs commands one after the other and gives the result of the first that fails.
@@ -101,8 +77,6 @@ export const buildSteps = (): Step[] => {
     path.join(examplesDir, 'tsconfig.json'),
     path.join(examplesDir, 'ethers-v5', 'tsconfig.json')
   ];
-  const reference = rel(outFiles.typedocReference);
-  const full = rel(outFiles.typedocFull);
   return [
     // Every export, error classes included: input of the error pages.
     {
@@ -117,12 +91,7 @@ export const buildSteps = (): Step[] => {
     },
     // The error catalog tables, the per-error detail pages, the name -> URL map of the
     // errors, and the snippets those pages show as a compilable example file.
-    convertedStep({
-      name: 'error-pages',
-      entry: 'steps/error-pages.ts',
-      legacyScript: 'generate-error-pages.mjs',
-      legacyArgs: [full, site, rel(outFiles.errorLinks), rel(findErrorsExample)]
-    }),
+    entryStep({ name: 'error-pages', entry: 'error-pages' }),
     // Every example file compiles against the package source with the package's own compiler
     // settings.
     {
@@ -156,112 +125,41 @@ export const buildSteps = (): Step[] => {
         })
     },
     // No everyday example may call a member the reference files under an Advanced group.
-    convertedStep({
-      name: 'advanced-use',
-      entry: 'steps/advanced-use.ts',
-      legacyScript: 'checks/check-advanced-use.mjs',
-      legacyArgs: [pkg, rel(configFiles.referenceLayout), tsDir]
-    }),
+    entryStep({ name: 'advanced-use', entry: 'advanced-use' }),
     // The reference pages and their sidebar groups, as MDX. The old pages go first so that a
     // page the source stopped producing does not stay behind.
     {
-      name: 'reference-pages',
-      command: ['node', 'docs-build/steps/reference.ts'].join(' '),
+      ...entryStep({ name: 'reference-pages', entry: 'reference' }),
       run: async () => {
         await rm(path.join(siteDir, 'sdk-artifacts'), { recursive: true, force: true });
-        return runEntryOrLegacy({
-          entry: { script: inTool('steps', 'reference.ts') },
-          legacy: {
-            script: inTool('render-reference.mjs'),
-            args: [reference, site, REFERENCE_SLUG_PREFIX, rel(examplesDir)]
-          },
-          cwd: packageRoot
-        });
+        return runNode({ script: stepEntry('reference'), cwd: packageRoot });
       }
     },
     // The code blocks of the hand-written pages, from the example files.
-    convertedStep({
-      name: 'snippets',
-      entry: 'steps/snippets.ts',
-      legacyScript: 'generate-example-snippets.mjs',
-      legacyArgs: [rel(examplesDir), site]
-    }),
+    entryStep({ name: 'snippets', entry: 'snippets' }),
     // Every code block of every built page, compiled exactly as the page holds it. A block
     // that does not compile on its own fails the build.
-    convertedStep({
-      name: 'built-pages',
-      entry: 'steps/built-pages.ts',
-      legacyScript: 'checks/check-built.mjs',
-      legacyArgs: [site, pkg, nodeEntry.tsc, reference, full]
-    }),
+    entryStep({ name: 'built-pages', entry: 'built-pages' }),
     // Every transaction hash an example or a page passes to the SDK is shown to come from a
     // receipt.
-    convertedStep({
-      name: 'hash-origin',
-      entry: 'steps/hash-origin.ts',
-      legacyScript: 'checks/check-hash-origin.mjs',
-      legacyArgs: [site, pkg, full, tsDir]
-    }),
-    // The "nothing was sent" test of examples/send-safely.ts, given the errors the installed
-    // viem throws against a fake node.
-    {
-      name: 'nothing-was-sent',
-      command: 'node docs-build/checks/test-nothing-was-sent.mjs',
-      run: () =>
-        runNode({
-          script: inTool('checks', 'test-nothing-was-sent.mjs'),
-          args: [
-            rel(path.join(examplesDir, 'send-safely.ts')),
-            pkg,
-            tsDir,
-            rel(path.join(examplesDir, 'catch-error.ts'))
-          ],
-          cwd: packageRoot
-        })
-    },
+    entryStep({ name: 'hash-origin', entry: 'hash-origin' }),
     // Every parameter and field of the reference whose name holds "hash" says which receipt
     // the hash comes from.
-    convertedStep({
-      name: 'hash-parameters',
-      entry: 'steps/hash-params.ts',
-      legacyScript: 'checks/check-hash-params.mjs',
-      legacyArgs: [reference, rel(outFiles.hashParameters)]
-    }),
+    entryStep({ name: 'hash-parameters', entry: 'hash-params' }),
     // Every sentence that says which error a call gives, compared with the code.
-    convertedStep({
-      name: 'error-sentences',
-      entry: 'steps/error-sentences.ts',
-      legacyScript: 'checks/check-error-sentences.mjs',
-      legacyArgs: [pkg, tsDir, site, rel(outFiles.errorTable), rel(outFiles.optionsTable)]
-    }),
+    entryStep({ name: 'error-sentences', entry: 'error-sentences' }),
     // Every sentence that says which TxOptions fields a method uses, compared with what the
     // code does with its options.
-    convertedStep({
-      name: 'option-sentences',
-      entry: 'steps/option-sentences.ts',
-      legacyScript: 'checks/check-option-sentences.mjs',
-      legacyArgs: [pkg, tsDir, site, rel(outFiles.optionsByMethod)]
-    }),
+    entryStep({ name: 'option-sentences', entry: 'option-sentences' }),
     // Every sentence about which chain id a write uses or is checked against, tied to facts
     // tested on the source.
-    convertedStep({
-      name: 'chain-id-sentences',
-      entry: 'steps/chain-id-sentences.ts',
-      legacyScript: 'checks/check-chain-id-sentences.mjs',
-      legacyArgs: [pkg, tsDir, site, rel(outFiles.chainIdTable)]
-    })
+    entryStep({ name: 'chain-id-sentences', entry: 'chain-id-sentences' })
   ];
 };
 
 // The check of a running preview of the pages. It is not part of a build: it needs a server.
 export const servedStep = ({ url }: { url: string }): Step =>
-  convertedStep({
-    name: 'served-pages',
-    entry: 'steps/served-pages.ts',
-    legacyScript: 'checks/check-served.mjs',
-    legacyArgs: [url],
-    entryArgs: [url]
-  });
+  entryStep({ name: 'served-pages', entry: 'served-pages', args: [url] });
 
 export type GitRunner = (args: readonly string[]) => Promise<ExecResult>;
 

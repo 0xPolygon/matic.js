@@ -1,5 +1,7 @@
 // The text scans of a built page. Each is one named rule, so a failure says which rule it
 // broke and a test can run one rule on its own.
+//
+// Its length is the rule table: one entry per rule, with the word lists it scans for.
 import type { FencedBlock } from '../../lib/markdown.ts';
 import type { Failure } from '../../lib/report.ts';
 
@@ -255,7 +257,7 @@ export const builtPageRules: readonly BuiltPageRule[] = [
                   (block.title ?? '') +
                   ' is ' +
                   lines +
-                  ' lines long and has no reason in checks/long-examples-allowed.json'
+                  ' lines long and has no reason in maticjs/checks/long-examples-allowed.json'
               })
             ]
           : [];

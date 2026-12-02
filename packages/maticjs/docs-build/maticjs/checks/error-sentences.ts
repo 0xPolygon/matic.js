@@ -21,14 +21,11 @@
 import type { Failure } from '../../lib/report.ts';
 import type { ErrorTable } from './error-table.ts';
 
-import { TICK } from '../../lib/markdown.ts';
+import { errorCheckSentences, TICK } from '../../lib/markdown.ts';
 
 const VERB = /\b(reject\w*|refus\w*|throw\w*|fail\w*|rais\w*|report\w*|errors? with|error is)\b/i;
 const SHOWN_AS_CAUSE = /\bcause[ds]?\b|caused by/;
 
-// A sentence also ends at a colon and at a table cell border, so "Rejects with: X | Y" is
-// read as separate claims.
-const sentencesOf = (text: string): string[] => text.replace(/\s+/g, ' ').split(/(?<=[.;:|])\s+/);
 const namesIn = (s: string): string[] => [
   ...new Set([...s.matchAll(/\b([A-Z]\w+Error)\b/g)].map((m) => m[1] ?? ''))
 ];
@@ -42,7 +39,7 @@ const checkDescriptions = (table: ErrorTable): Failure[] => {
   const failures: Failure[] = [];
   for (const { file, name, doc, wrapper } of table.methods) {
     if (doc.trim() === '' || wrapper === undefined || !table.operations.has(wrapper)) continue;
-    for (const sentence of sentencesOf(doc)) {
+    for (const sentence of errorCheckSentences(doc)) {
       if (!VERB.test(sentence)) continue;
       for (const n of namesIn(sentence)) {
         if (table.operations.has(n) && n !== wrapper && !/cause|inside/.test(sentence))
@@ -76,7 +73,7 @@ const checkText = ({
 }): { failures: Failure[]; read: number } => {
   const failures: Failure[] = [];
   let read = 0;
-  for (const sentence of sentencesOf(item.text)) {
+  for (const sentence of errorCheckSentences(item.text)) {
     if (!VERB.test(sentence)) continue;
     const named = namesIn(sentence).filter((n) => table.conditions.has(n));
     if (named.length === 0) continue;

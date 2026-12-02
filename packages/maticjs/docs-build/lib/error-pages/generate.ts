@@ -15,6 +15,7 @@ import type { ErrorClass, ErrorPagesSite } from './catalog.ts';
 import type { Links } from './comment-paragraphs.ts';
 import type { FindExample } from './find-examples.ts';
 
+import { PAGE_KINDS, slugPart } from '../render/slugs.ts';
 import { KIND, reflectionsById } from '../typedoc-json.ts';
 import { catalogFiles, functionsFile } from './catalog.ts';
 import { partsText, proseWith, readClassComment } from './comment-paragraphs.ts';
@@ -34,18 +35,9 @@ export type ErrorPages = {
 export type ErrorPagesResult = ({ ok: true } & ErrorPages) | { ok: false; failures: Failure[] };
 
 // The directory of a reference page by the kind of its symbol.
-const PAGE_DIRS: ReadonlyMap<number, string> = new Map([
-  [KIND.class, 'classes'],
-  [KIND.interface, 'interfaces'],
-  [KIND.function, 'functions'],
-  [KIND.typeAlias, 'types'],
-  [KIND.variable, 'variables']
-]);
-
-// The slug of a module or symbol in a reference URL; the reference renderer names its pages
-// the same way.
-const slugify = (s: string): string =>
-  s.replace(/[^a-zA-Z0-9-_.]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
+const PAGE_DIRS: ReadonlyMap<number, string> = new Map(
+  PAGE_KINDS.map(({ kind, dir }) => [kind, dir])
+);
 
 // The URL of the reference page of every symbol that has one, by name. A symbol exported from
 // several modules has its page under the first, the module that declares it.
@@ -70,7 +62,7 @@ const referencePages = ({
       if (dir !== undefined && !excluded.has(child.id) && !pageOf.has(child.name))
         pageOf.set(
           child.name,
-          site.REFERENCE_URL + '/' + slugify(module.name) + '/' + dir + '/' + slugify(child.name)
+          site.REFERENCE_URL + '/' + slugPart(module.name) + '/' + dir + '/' + slugPart(child.name)
         );
     }
   }

@@ -75,5 +75,5 @@
       "Signer": "https://docs.ethers.org/v5/api/signer/"
     }
   },
-  "memberLayout": "./reference-layout.json"
+  "memberLayout": "./maticjs/reference-layout.json"
 }

@@ -22,6 +22,9 @@ import type {
 //   read          uses blockTag
 // plus the keys a method reads itself (options.gasLimit, options.spenderAddress) and the
 // keys a method sets itself before handing the options on ({ ...options, value: x }).
+//
+// Kept in one file: following an options value is one walk through the type checker, and
+// its cases (spread, property, argument, return) hand the value to each other.
 import path from 'node:path';
 
 import {

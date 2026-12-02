@@ -19,6 +19,9 @@
 // refusedBeforeSending: it must answer true only where the node refused a separate gas
 // estimate or a contract read (a revert or an internal error, both before anything is sent),
 // and false for every other case.
+//
+// Its length is the table of cases: each holds the stubbed node answers written out in full,
+// so a reader sees exactly what viem is given.
 import type { Account, Address, Hex } from 'viem';
 
 import { ScriptTarget, transpileModule } from 'typescript';

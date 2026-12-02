@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
-import { buildSteps, checkDrift } from '../pipeline.ts';
+import { buildSteps, checkDrift, stepEntry } from '../pipeline.ts';
 
 describe('buildSteps', () => {
   it('the steps are in build order', () => {
@@ -14,12 +16,22 @@ describe('buildSteps', () => {
       'snippets',
       'built-pages',
       'hash-origin',
-      'nothing-was-sent',
       'hash-parameters',
       'error-sentences',
       'option-sentences',
       'chain-id-sentences'
     ]);
+  });
+
+  // A step runs its entry and nothing else, so a missing entry would only show when the build
+  // reaches it.
+  it('every step entry exists', () => {
+    const entries = buildSteps()
+      .map((step) => /docs-build\/steps\/([\w-]+)\.ts/.exec(step.command)?.[1])
+      .filter((name) => name !== undefined);
+    expect(entries).length(10);
+    for (const name of [...entries, 'served-pages'])
+      expect(existsSync(stepEntry(name)), name).equal(true);
   });
 });
 

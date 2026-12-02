@@ -22,6 +22,8 @@ export type CommentJson = JSONOutput.Comment;
 export type CommentPartJson = JSONOutput.CommentDisplayPart;
 export type GroupJson = JSONOutput.ReflectionGroup;
 export type KindNumber = JSONOutput.Reflection['kind'];
+// The value of a literal type: a string, a number, a boolean, null or a bigint as text.
+export type LiteralValue = JSONOutput.LiteralType['value'];
 
 // TypeDoc's ReflectionKind values. TypeDoc declares them as an enum, which a type-only
 // import cannot read at run time; `satisfies` makes the compiler check each number against

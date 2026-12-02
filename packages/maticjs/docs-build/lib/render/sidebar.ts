@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import type { DeclarationJson } from '../typedoc-json.ts';
 
+import { isRecord } from '../files.ts';
+
 export type PageGroup = { group: string; expanded?: true; pages: string[] };
 export type ModuleGroup = { group: string; expanded?: true; pages: (string | PageGroup)[] };
 
@@ -49,9 +51,6 @@ export const sidebarNavigation = ({
     if (!listed.has(pagePath(slug))) throw new Error(slug + ': page is in no sidebar group');
   return navigation;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // The site's navigation with the group "API reference" holding the generated groups. Pages
 // listed by hand in that group (the Errors page) stay, after the generated groups. Every

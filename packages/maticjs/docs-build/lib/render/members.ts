@@ -1,5 +1,8 @@
 // The body of a reference page: fields, signatures, the sections of a class, the shape of
 // a type alias and the values of a constant.
+//
+// Kept in one file: every kind of member is printed with the same field and signature
+// helpers, and the page shapes differ only in how they arrange them.
 import type { DeclarationJson, SignatureJson, TypeJson } from '../typedoc-json.ts';
 import type { PageScope } from './slugs.ts';
 

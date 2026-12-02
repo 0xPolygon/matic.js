@@ -27,6 +27,10 @@ export const listFiles = ({
   return found.sort();
 };
 
+// A JSON object, as opposed to an array, null or a primitive.
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 export const readText = (file: string): string => fs.readFileSync(file, 'utf8');
 
 // Reads a JSON file and checks it against a schema. The error names the file and the path

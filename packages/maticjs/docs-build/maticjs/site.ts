@@ -20,6 +20,11 @@ export const IMPORT_PATH: Readonly<Record<string, string>> = {
   Staking: '@polygonlabs/maticjs/staking'
 };
 
+// The module most readers import from, and the short name of a module as the error catalog's
+// "<name> only" note shows it.
+export const MAIN_MODULE = 'PoS bridge';
+export const moduleShortName = (module: string): string => module.replace(' bridge', '');
+
 // The TypeDoc category of an error class, and the family the catalog files it under.
 export const ERROR_FAMILIES: Readonly<Record<string, 'operation' | 'condition'>> = {
   'Operation errors': 'operation',

@@ -37,11 +37,11 @@ export const outFiles = {
 
 export const typedocConfig = path.join(toolRoot, 'typedoc.json');
 export const configFiles = {
-  referenceLayout: path.join(toolRoot, 'reference-layout.json'),
-  acknowledgedTypes: path.join(toolRoot, 'checks', 'acknowledged-types.json'),
-  hiddenNamesAllowed: path.join(toolRoot, 'checks', 'hidden-names-allowed.json'),
-  longExamplesAllowed: path.join(toolRoot, 'checks', 'long-examples-allowed.json'),
-  originRequired: path.join(toolRoot, 'checks', 'origin-required.json')
+  referenceLayout: path.join(toolRoot, 'maticjs', 'reference-layout.json'),
+  acknowledgedTypes: path.join(toolRoot, 'maticjs', 'checks', 'acknowledged-types.json'),
+  hiddenNamesAllowed: path.join(toolRoot, 'maticjs', 'checks', 'hidden-names-allowed.json'),
+  longExamplesAllowed: path.join(toolRoot, 'maticjs', 'checks', 'long-examples-allowed.json'),
+  originRequired: path.join(toolRoot, 'maticjs', 'checks', 'origin-required.json')
 };
 
 // The JavaScript entries of the package's own TypeScript and TypeDoc, run with the current

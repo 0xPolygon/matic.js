@@ -1,10 +1,8 @@
 // The error catalog: the two tables of error classes, one per family, and the section on the
 // functions that inspect a caught error. The catalog page itself is hand-written and imports
 // these as snippets.
-import type { JSONOutput } from 'typedoc';
-
 import type { Failure } from '../report.ts';
-import type { DeclarationJson } from '../typedoc-json.ts';
+import type { DeclarationJson, LiteralValue } from '../typedoc-json.ts';
 import type { Links, Prose } from './comment-paragraphs.ts';
 
 import { KIND } from '../typedoc-json.ts';
@@ -52,7 +50,7 @@ export type ErrorClass = {
   // The fields of the class's info type; a condition error documents them on its page.
   fields: DeclarationJson[];
   // The literal value of the class's 'type' property, when it has one.
-  typeField: JSONOutput.LiteralType['value'] | undefined;
+  typeField: LiteralValue | undefined;
   hasPage: boolean;
 };
 

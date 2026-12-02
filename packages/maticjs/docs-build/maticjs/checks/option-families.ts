@@ -1,8 +1,10 @@
-import { createSourceFile, isInterfaceDeclaration, ScriptTarget } from 'typescript';
-
 // The sentences the pages say about a whole family of methods (every sender, every prepare
 // method, every read), each with the test that holds it against the options table, and the
 // sentences the option check reads that are not about which options a method uses.
+//
+// Its length is the rule table: one entry per family of sentences, each with its test.
+import { createSourceFile, isInterfaceDeclaration, ScriptTarget } from 'typescript';
+
 import type { NoOptionsRow, OptionsRow } from './options-by-method.ts';
 
 import { TICK } from '../../lib/markdown.ts';

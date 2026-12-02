@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { listFiles, readJson, readText } from '../lib/files.ts';
+import { isRecord, listFiles, readJson, readText } from '../lib/files.ts';
 import { renderReference } from '../lib/render/render.ts';
 import { placeNavigation } from '../lib/render/sidebar.ts';
 import { readTypedocProject } from '../lib/typedoc-json.ts';
@@ -16,10 +16,7 @@ import { docsJson, examplesDir, outFiles, siteDir } from '../paths.ts';
 
 // docs.json is the docs platform's file; only the group this step fills is read, so the
 // rest is kept as it is, key order included.
-const docsSchema = z.custom<Record<string, unknown>>(
-  (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
-  { message: 'not a JSON object' }
-);
+const docsSchema = z.custom<Record<string, unknown>>(isRecord, { message: 'not a JSON object' });
 
 const main = (): number => {
   const examples = new Map<string, string>();

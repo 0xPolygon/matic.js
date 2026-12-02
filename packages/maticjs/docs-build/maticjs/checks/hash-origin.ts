@@ -23,6 +23,9 @@
 //
 // In prose and in the comments of the package source, a call written as
 // method(hash), method(txHash), method(x.hash) or method(tx.hash) fails.
+//
+// Kept in one file: makeChecker is one closure whose rules share the list of hash methods
+// and the declarations of the block being read.
 import type {
   ArrowFunction,
   BinaryExpression,
