@@ -1,5 +1,7 @@
 node_modules
 lib
+# The docs tool keeps its package-independent modules in a lib directory of source files.
+!packages/maticjs/docs-build/lib/
 .idea
 .DS_Store
 *.log
