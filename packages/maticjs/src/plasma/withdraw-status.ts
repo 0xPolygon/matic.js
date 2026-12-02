@@ -45,7 +45,11 @@ const MISMATCH_MESSAGES: Record<ExitMismatchReason, string> = {
 };
 
 /**
- * Why a burn has not been exited yet.
+ * Why a Plasma withdrawal has not been paid out yet, and so what to do next.
+ *
+ * You read it from the `reason` field of a {@link PlasmaWithdrawStatus} with
+ * `exited: false`, returned by getWithdrawStatus on the client or on an
+ * Ethereum token handle.
  *
  * - `'pending'`: the burn is in no block yet; wait for it to mine.
  * - `'not-checkpointed'`: mined, waiting for a checkpoint to cover its
@@ -57,11 +61,14 @@ const MISMATCH_MESSAGES: Record<ExitMismatchReason, string> = {
  *   processed reads the same. If you have not confirmed, call
  *   `confirmWithdraw` (or `confirmWithdrawFast`). If you may have, supply the
  *   confirm transaction's hash as `confirmTxHash`; a new confirm for an exit
- *   that already exists reverts.
+ *   that already exists is refused by the contract.
  * - `'in-exit-window'`: the exit is queued and its waiting period has not
  *   ended; keep polling.
  * - `'ready-to-process'`: the waiting period has ended; call
  *   `completeWithdraw` to pay it out.
+ * @group Status
+ * @inline
+ * @category Expanded in place
  */
 export type PlasmaWithdrawNotExitedReason =
   | CheckpointNotReachedReason
@@ -70,17 +77,56 @@ export type PlasmaWithdrawNotExitedReason =
   | 'ready-to-process';
 
 /**
- * Where a Plasma burn stands on the exit path. `exited: true` means the
- * exit has been processed: its exit token is gone. It does not say the
- * payout succeeded in full. Otherwise `reason` says what the withdrawal is
- * waiting for.
+ * How far a Plasma withdrawal has got, from its Polygon burn to the final payout on Ethereum.
  *
- * Known limit: a chain reorganisation on the parent chain in the short window
+ * Returned by getWithdrawStatus on the client or on an Ethereum token handle;
+ * poll it to know when to confirm and when to complete. `exited: true` means
+ * the exit has been processed: its exit token is gone. It does not say the
+ * payout succeeded in full. Otherwise `reason` says what the withdrawal is
+ * waiting for:
+ *
+ * - `'pending'`: the burn is in no block yet; wait for it to mine.
+ * - `'not-checkpointed'`: mined, waiting for a checkpoint to cover its
+ *   block; keep polling.
+ * - `'not-confirmed'`: checkpointed, but no confirmed exit is known for it:
+ *   either `confirmTxHash` was not given, or that transaction is missing or
+ *   reverted. Without `confirmTxHash` the answer cannot tell 'never
+ *   confirmed' from 'confirmed, hash not supplied', and an exit already
+ *   processed reads the same. If you have not confirmed, call
+ *   `confirmWithdraw` (or `confirmWithdrawFast`). If you may have, supply the
+ *   confirm transaction's hash as `confirmTxHash`; a new confirm for an exit
+ *   that already exists is refused by the contract.
+ * - `'in-exit-window'`: the exit is queued and its waiting period has not
+ *   ended; keep polling.
+ * - `'ready-to-process'`: the waiting period has ended; call
+ *   `completeWithdraw` to pay it out.
+ *
+ * Known limit: a chain reorganisation on Ethereum in the short window
  * between the exit's processing and the read can make the answer briefly
  * stale. A node that is behind the block of the confirm transaction answers
  * `'in-exit-window'` from its own view, even when the exit is already
  * processed or its waiting period has ended; a later read from a node that has
  * caught up answers correctly.
+ *
+ * Example, the whole of `examples/plasma-withdraw.ts`, which reads the status
+ * on every run and does the step it asks for.
+ * Run it again only when the transaction of the earlier run is mined: a run
+ * that starts while a confirm is pending can send a second one. On the runs
+ * after the burn, before the confirm or the payout, the example reads the
+ * account's transaction count on Ethereum and sends nothing while the node
+ * reports a pending transaction there, which stops a second send only when that
+ * node knows the pending transaction. The burn itself, on Polygon, has no such
+ * check: a run without `BURN_TX_HASH` burns again. If the pending transaction
+ * is never mined, replace it with a transaction of the same nonce and a higher
+ * fee, or cancel it the same way, from the wallet that holds the key, and run
+ * again when that one is mined. A second confirm, once the first is mined, is
+ * refused by the WithdrawManager contract, so the SDK's gas
+ * estimate fails: nothing is sent, and the error is your library's own, not an
+ * SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an
+ * `EstimateGasExecutionError`.
+ *
+ * {@includeCode ../../examples/plasma-withdraw.ts}
+ * @group Status
  */
 export type PlasmaWithdrawStatus =
   | { readonly exited: true }

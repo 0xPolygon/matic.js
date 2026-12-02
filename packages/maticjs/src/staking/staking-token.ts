@@ -33,13 +33,21 @@ import { pinChainId } from './stake-manager.js';
 /** Permit lifetime when the caller does not pass one; matches the 3.x staking plugin. */
 const DEFAULT_PERMIT_TTL_SECONDS = 1800;
 
+/**
+ * What to pass when building POL permit typed data.
+ *
+ * Taken by {@link StakingToken.preparePermit} (on `StakingClient.pol`). Only
+ * `owner` and `value` are required.
+ * @group Parameters
+ */
 export interface PreparePermitParams {
-  /** The token holder who will sign. */
+  /** Address of the token holder who will sign the permit (0x-prefixed). */
   owner: Hex;
+  /** Amount the permit allows the spender to spend, in token base units (wei); for delegation, the amount you will delegate. */
   value: bigint;
-  /** Defaults to the StakeManager proxy, which is what pulls tokens on delegation. */
+  /** Address allowed to spend the tokens. Defaults to the StakeManager proxy, which is what pulls tokens on delegation. */
   spender?: Hex;
-  /** Unix seconds. Defaults to now + 30 minutes. */
+  /** Unix time in seconds after which the permit expires. Defaults to 30 minutes from now. */
   deadline?: bigint;
 }
 
@@ -55,14 +63,24 @@ function toChainIdNumber(id: bigint): number {
 }
 
 /**
- * Every public method wraps a condition the SDK detects in one operation
- * error named for the call: `StakingReadError` for reads,
- * `StakingWriteError` for approvals and their `prepare*` twins,
- * `PermitError` for `preparePermit`, `AddressLookupError` for `getAddress`.
- * A wallet, node or library error is rethrown unchanged.
+ * The POL or MATIC token on Ethereum, for what staking needs: balance, approval and permit.
+ *
+ * You do not create this yourself. You get it from `staking.pol` or
+ * `staking.matic`, where `staking` is a {@link StakingClient}. Before staking or
+ * delegating, approve the stake manager to spend your tokens. Example, the
+ * whole of `examples/staking-delegate.ts`:
+ *
+ * {@includeCode ../../examples/staking-delegate.ts}
+ *
+ * When the SDK detects a problem, a read rejects with `StakingReadError`, an
+ * approval or its `prepare` version with `StakingWriteError`, `preparePermit`
+ * with `PermitError`, and `getAddress` with `AddressLookupError`; the
+ * specific condition is the error's cause. An error from the wallet, the node
+ * or your web3 library is rethrown unchanged.
+ * @group Contracts
  */
 export class StakingToken {
-  /** `true` for POL; MATIC has no EIP-2612 `permit`. */
+  /** Whether this token supports EIP-2612 permits. It is `true` for `pol` and `false` for `matic`; check it before calling `preparePermit` or `getNonce`. */
   readonly supportsPermit: boolean;
   private readonly caller: ContractCaller<typeof PolTokenABI>;
   private readonly l1ChainId: number;
@@ -90,7 +108,13 @@ export class StakingToken {
     });
   }
 
-  /** The token address currently resolved from the address index. */
+  /**
+   * Returns the address of this token contract as the client currently resolves it.
+   *
+   * Use it when another tool needs the token's address, for example to show
+   * the token in a wallet or a block explorer.
+   * @returns The 0x-prefixed token address on Ethereum (Sepolia on amoy).
+   */
   async getAddress(): Promise<Hex> {
     return withOperation({
       error: AddressLookupError,
@@ -112,7 +136,17 @@ export class StakingToken {
 
   // --- writes -------------------------------------------------------
 
-  /** Calls `approve(stakeManager, amount)`. */
+  /**
+   * Approves the StakeManager to spend an amount of this token from your wallet.
+   *
+   * Send it before staking or delegating, so the contracts can pull the
+   * tokens. The spender is always the StakeManager contract, so you pass only
+   * the amount. Check the allowance already granted with
+   * {@link StakingToken.getAllowanceForStakeManager}.
+   * @param params - `amount`: the allowance to set, in token base units (wei).
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async approveStakeManager(params: { amount: bigint }, options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -128,7 +162,17 @@ export class StakingToken {
     });
   }
 
-  /** Unsigned {@link approveStakeManager}. */
+  /**
+   * Builds the unsigned StakeManager approval without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as
+   * {@link StakingToken.approveStakeManager}; it does not estimate gas or
+   * contact the wallet.
+   * @param params - `amount`: the allowance to set, in token base units (wei).
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the token address as `to` and the encoded `approve` call as `data`.
+   */
   async prepareApproveStakeManager(
     params: { amount: bigint },
     options?: TxOptions
@@ -147,7 +191,15 @@ export class StakingToken {
     });
   }
 
-  /** Calls `approve(stakeManager, 2^256 - 1)`. */
+  /**
+   * Approves the StakeManager to spend an unlimited amount of this token from your wallet.
+   *
+   * It approves the largest possible amount, so later stakes and
+   * delegations need no further approval. To approve an exact amount, use
+   * {@link StakingToken.approveStakeManager}.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async approveMaxForStakeManager(options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -156,7 +208,14 @@ export class StakingToken {
     });
   }
 
-  /** Unsigned {@link approveMaxForStakeManager}. */
+  /**
+   * Builds the unsigned unlimited StakeManager approval without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer; it does not estimate gas or contact the wallet.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the token address as `to` and the encoded `approve` call as `data`.
+   */
   async prepareApproveMaxForStakeManager(options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -167,7 +226,14 @@ export class StakingToken {
 
   // --- reads --------------------------------------------------------
 
-  /** Reads `balanceOf(user)`. */
+  /**
+   * Reads an address's balance of this token.
+   *
+   * Use it to check that a wallet holds enough tokens before staking or delegating.
+   * @param params - `user`: the 0x-prefixed address to check.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The balance, in token base units (wei).
+   */
   async getBalance(params: { user: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -176,7 +242,15 @@ export class StakingToken {
     });
   }
 
-  /** Reads `allowance(owner, stakeManager)`. */
+  /**
+   * Reads how much of this token the StakeManager may currently spend for an owner.
+   *
+   * Compare it with the amount you plan to stake or delegate to decide
+   * whether an approval is needed first.
+   * @param params - `owner`: the 0x-prefixed address of the token holder.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The allowance, in token base units (wei).
+   */
   async getAllowanceForStakeManager(params: { owner: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -189,8 +263,14 @@ export class StakingToken {
   }
 
   /**
-   * Reads the EIP-2612 `nonces(owner)`. On MATIC, rejects with a
+   * Reads an owner's current EIP-2612 permit nonce on the POL token.
+   *
+   * {@link StakingToken.preparePermit} reads the nonce for you; call this only
+   * if you build or check permits yourself. On `matic`, rejects with a
    * `StakingReadError` caused by `PermitNotSupportedError`.
+   * @param params - `owner`: the 0x-prefixed address of the token holder.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The nonce the owner's next permit must use.
    */
   async getNonce(params: { owner: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
@@ -203,13 +283,24 @@ export class StakingToken {
     });
   }
 
+  // The domain is read from the token's `eip712Domain()` rather than
+  // hardcoded, so a token upgrade that changes name or version cannot
+  // silently produce signatures the contract rejects.
   /**
-   * Build the EIP-712 typed data for a POL `permit`, for the consumer to
-   * sign with its own wallet. The domain is read from the token's
-   * `eip712Domain()` rather than hardcoded, so a token upgrade that
-   * changes name or version cannot silently produce signatures the
-   * contract rejects. On MATIC, rejects with a `PermitError` caused by
-   * `PermitNotSupportedError`.
+   * Builds the EIP-712 typed data for a POL permit, for you to sign with your own wallet.
+   *
+   * Use it to delegate POL without a separate approval transaction: sign the
+   * result with your wallet client, split the signature with
+   * {@link splitSignature}, and pass the parts with the message's `deadline`
+   * to `ValidatorShare.delegateWithPermit`. The SDK never signs. The domain
+   * and the owner's nonce are read from the token. Use the permit path only
+   * with an externally owned account; for a smart-contract wallet, approve
+   * with {@link StakingToken.approveStakeManager} and call
+   * `ValidatorShare.delegate` instead. On `matic`, rejects with a
+   * `PermitError` caused by `PermitNotSupportedError`.
+   * @param params - The owner, the amount, and optionally the spender and deadline.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns Typed data ready to pass to your wallet's sign-typed-data method.
    */
   async preparePermit(params: PreparePermitParams, options?: TxOptions): Promise<PermitTypedData> {
     return withOperation({

@@ -34,14 +34,21 @@ export type { StakingAddresses } from './addresses.js';
 /**
  * What the client resolves addresses from: the full bridge index (CDN,
  * mirror or full override), or the three staking addresses alone.
+ * @inline
  */
 type StakingAddressIndex = NetworkAddresses | StakingAddresses;
 
 /**
- * What {@link StakingClient.getAddresses} returns: the resolved index
- * (full or staking-only) with the three staking keys guaranteed present.
- * `init` refuses an index without them, so callers never have to
- * re-check `StakeManager`, `MaticToken` or `PolToken` for `undefined`.
+ * The contract addresses a staking client is currently using.
+ *
+ * Returned by {@link StakingClient.getAddresses}. `StakeManager`,
+ * `MaticToken` and `PolToken` are always present, so you never need to
+ * check them for `undefined`. When the client loaded the full network
+ * address index (the default, or a full index passed as `addresses`), the
+ * object also carries that index's other contract addresses; when it was
+ * created from only the three staking addresses, it carries just those.
+ * @inline
+ * @category Expanded in place
  */
 export type ResolvedStakingAddresses = StakingAddressIndex & StakingAddresses;
 
@@ -49,37 +56,39 @@ interface StakingAddressSource {
   get(): Promise<StakingAddressIndex>;
 }
 
+// Passing a full NetworkAddresses index as `addresses` is kept for
+// compatibility only and will be removed in the next major version.
+/**
+ * Settings for creating a staking client.
+ *
+ * You pass it to {@link StakingClient.init}. Only `network` and `parent` are
+ * required; by default the client loads the staking contract addresses from
+ * the published network address index and refreshes them in the background.
+ * @group Client
+ */
 export interface StakingClientConfig {
-  /** Polygon network — `'mainnet'` or `'amoy'`. */
+  /** Polygon network to stake on. Use `'mainnet'` (contracts on Ethereum) or `'amoy'` (contracts on Sepolia). */
   network: Network;
   /**
-   * Parent-chain (Ethereum / Sepolia) adapter, built with the factory
-   * for your web3 library (`viemAdapter`, `ethersV5Adapter`,
-   * `ethersV6Adapter`).
+   * Adapter for Ethereum (Sepolia on amoy) that every staking read and
+   * write goes through. Build it with `viemAdapter`, `ethersV5Adapter` or
+   * `ethersV6Adapter` from your web3 library's adapter entry.
    */
   parent: Adapter;
-  /** Optional structural logger; defaults to a no-op. */
+  /** Logger for the client's debug and warning output; when omitted, nothing is logged. */
   logger?: Logger;
   /**
-   * Pre-resolved addresses. When provided the SDK never reaches the CDN.
-   * Pass either the three staking addresses alone ({@link StakingAddresses})
-   * or a full {@link NetworkAddresses} index that also carries
-   * `StakeManager`, `MaticToken` and `PolToken`. An object with any bridge
-   * key is validated as a full index, bridge keys included, exactly as
-   * `POSClient` validates it; one without is checked for the three staking
-   * keys only.
-   *
-   * Deprecated use: passing a full `NetworkAddresses` index here. The
-   * staking client reads only the three staking addresses, so prefer
-   * `StakingAddresses`; the full-index form is kept for compatibility and
-   * will be removed in the next major version.
+   * Contract addresses to use instead of loading them; when given, the
+   * client never fetches the address index. Pass the three staking addresses
+   * as a {@link StakingAddresses} object. Missing or malformed staking
+   * addresses make `init` reject.
    */
   addresses?: NetworkAddresses | StakingAddresses;
-  /** Override the CDN base URL (staging mirrors, air-gapped deployments). */
+  /** Base URL to load the address index from, for a staging mirror or an air-gapped deployment. Ignored when `addresses` is given. */
   addressIndexUrl?: string;
-  /** Address cache TTL in milliseconds. Default 1 hour. Ignored with `addresses`. */
+  /** How long loaded addresses are used before a background refresh, in milliseconds. Defaults to one hour. Ignored when `addresses` is given. */
   addressTTLMs?: number;
-  /** Invoked when a background address refresh fails; defaults to `logger.warn`. */
+  /** Called with the error when a background address refresh fails; the client keeps using the cached addresses. Defaults to a warning through `logger`. */
   onAddressRefreshError?: (err: Error) => void;
 }
 
@@ -141,12 +150,40 @@ function stakingOnlySource(
   return { get: () => Promise.resolve({ ...fixed }) };
 }
 
+/**
+ * The client for Polygon PoS staking: delegate POL to a validator, claim rewards, or run a validator.
+ *
+ * Before you create one you need one adapter, for Ethereum, made with
+ * `viemAdapter`, `ethersV6Adapter` or `ethersV5Adapter`; the staking contracts
+ * are all on Ethereum (Sepolia on the `amoy` test network). Then call
+ * `StakingClient.init`. Example, the whole of `examples/staking-read.ts`:
+ *
+ * {@includeCode ../../examples/staking-read.ts}
+ *
+ * The client gives you a handle for each contract: `staking.pol` and
+ * `staking.matic` for the tokens, `staking.stakeManager` for validators and
+ * protocol reads, and `staking.validatorShare(address)` for delegating to one
+ * validator. To send transactions, create the adapter with a wallet or signer.
+ * @group Client
+ */
 export class StakingClient {
-  /** StakeManager proxy: validator writes and protocol reads. */
+  /**
+   * Handle for the StakeManager contract: validator staking actions and
+   * protocol-wide reads such as a validator's details or the current epoch.
+   * Created by `init`; use it directly.
+   */
   readonly stakeManager: StakeManager;
-  /** Legacy MATIC token (no permit). */
+  /**
+   * Handle for the MATIC token: balance, allowance and approval for the
+   * StakeManager. Created by `init`. MATIC has no permit support, so its
+   * permit methods reject.
+   */
   readonly matic: StakingToken;
-  /** POL token (EIP-2612 permit). */
+  /**
+   * Handle for the POL token: balance, allowance and approval for the
+   * StakeManager, plus permit typed data for delegating without a separate
+   * approval. Created by `init`.
+   */
   readonly pol: StakingToken;
 
   private readonly fetcher: StakingAddressSource;
@@ -197,9 +234,21 @@ export class StakingClient {
   }
 
   /**
-   * Build a `StakingClient`. Performs one foreground address-index fetch
-   * so a misconfigured network, URL or override fails here rather than
-   * on the first transaction.
+   * Creates a staking client and loads the staking contract addresses.
+   *
+   * Call it once and reuse the client. Before returning it fetches the
+   * address index, or validates the `addresses` you passed, so a wrong
+   * network, URL or address override fails here rather than on the first
+   * transaction. Such a failure rejects with `InitError`, whose cause names
+   * the problem (for example `ContractNotAvailableOnNetworkError` when a
+   * staking address is missing, or `HttpRequestFailedError` when the address
+   * index cannot be fetched); an error from your wallet, your node or your
+   * web3 library is rethrown unchanged.
+   *
+   * The example at the top of this page shows a complete call, including the adapter.
+   *
+   * @param config - The network, the Ethereum adapter and optional address settings.
+   * @returns A ready staking client.
    */
   static async init(config: StakingClientConfig): Promise<StakingClient> {
     return withOperation({
@@ -242,8 +291,13 @@ export class StakingClient {
   }
 
   /**
-   * Delegation handle for one validator. Pass the validator's
-   * ValidatorShare proxy (from `stakeManager.getValidatorContract`).
+   * Returns a handle for delegating to one validator through its ValidatorShare contract.
+   *
+   * Each validator has its own ValidatorShare contract; get its address with
+   * `stakeManager.getValidatorContract({ validatorId })`. Creating the
+   * handle makes no network call, so you can create one whenever you need it.
+   * @param address - The 0x-prefixed address of the validator's ValidatorShare contract on Ethereum: what `staking.stakeManager.getValidatorContract({ validatorId })` returned.
+   * @returns A {@link ValidatorShare} bound to that address.
    */
   validatorShare(address: Hex): ValidatorShare {
     return new ValidatorShare({
@@ -255,11 +309,14 @@ export class StakingClient {
   }
 
   /**
-   * The resolved addresses: the full index, or only the three staking
-   * addresses when the client was built from a staking-only override.
-   * The staking keys are always present; a background refresh that drops
-   * one rejects here with the same `ContractNotAvailableOnNetworkError`
-   * cause a staking call would carry.
+   * Returns the contract addresses the client is currently using.
+   *
+   * Use it to display or log which StakeManager and token contracts are in
+   * use. With the published address index the result follows background
+   * refreshes. Rejects with `AddressLookupError`, caused by
+   * `ContractNotAvailableOnNetworkError`, if a refresh has dropped one of the
+   * staking addresses.
+   * @returns The three staking addresses, plus the index's other addresses when the full index was loaded.
    */
   async getAddresses(): Promise<ResolvedStakingAddresses> {
     return withOperation({

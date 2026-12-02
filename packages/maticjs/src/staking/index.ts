@@ -9,6 +9,8 @@
  * `scripts/check-entry-isolation.mjs`). Contract wrappers are exported
  * as types only: instances come from `StakingClient.init`, which wires
  * the address index and the parent-chain adapter.
+ 
+ * @module Staking
  */
 
 export { StakingClient } from './staking-client.js';

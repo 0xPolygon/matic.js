@@ -25,24 +25,33 @@ import {
 } from '../services/address-service.js';
 
 /**
- * Everything the Plasma client calls, and all a `PlasmaClient` `addresses`
- * override has to carry: the PoS bridge keys are never read by Plasma, so a
- * consumer that does not use the PoS bridge need not invent placeholders for
- * them.
+ * The seven Ethereum contract addresses the Plasma bridge client uses.
+ *
+ * You get them from `client.getAddresses()`, and you may pass your own set as
+ * the `addresses` option of {@link PlasmaClient.init} instead of letting the
+ * client fetch them from the address index. Use them to call a Plasma
+ * contract method the client does not wrap. Only these seven keys are read,
+ * so an override needs no PoS bridge addresses.
+ * @group Advanced
  */
 export interface PlasmaAddresses {
   /**
-   * The checkpoint contract every exit proof is checked against. It is the
-   * same contract the PoS bridge reads, and not the PoS `RootChainManager`.
+   * The checkpoint contract on Ethereum that every exit proof is checked
+   * against. It is the same contract the PoS bridge reads, not the PoS
+   * `RootChainManager`.
    */
   RootChain: `0x${string}`;
+  /** The Ethereum contract that deposits go through; the approve method of a token handle names it as spender. */
   DepositManager: `0x${string}`;
+  /** The Ethereum contract that holds the exit queues and pays out exits when they are processed. */
   WithdrawManager: `0x${string}`;
-  /** The burn-only ERC-20 predicate Plasma exits start through. */
+  /** The Ethereum ERC-20 predicate that a confirm sends the burn proof to, which queues the exit. */
   PlasmaERC20Predicate: `0x${string}`;
+  /** The Ethereum contract that holds one token per queued exit; the token is removed when the exit is processed. */
   ExitNFT: `0x${string}`;
-  /** Legacy MATIC token: the token behind the child native-token contract. */
+  /** The MATIC token on Ethereum. A burn of Polygon's native token queues its exit under this token. */
   MaticToken: `0x${string}`;
+  /** The POL token on Ethereum, which a processed native-token exit pays out in. */
   PolToken: `0x${string}`;
 }
 

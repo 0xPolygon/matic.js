@@ -2,20 +2,15 @@
  * Public configuration types for `@polygonlabs/maticjs`.
  *
  * This module is the canonical surface consumers import from. Everything
- * here is either:
- *
- * - re-exported from one of the SDK's internal modules (so consumers
- *   never have to know which file the type lives in), or
- * - declared here when the public type doesn't exist anywhere internal
- *   (i.e., {@link POSClientConfig}).
+ * here is
+ * re-exported from the module that declares it, so consumers never have
+ * to know which file a type lives in.
  *
  * The matching value-side surface (the `POSClient` class, helpers,
  * errors) is exported from `index.ts`. Types belong here so type-only
  * imports stay cheap and don't force consumers to drag in runtime
  * dependencies.
  */
-
-import type { POSClientConfig as _POSClientConfig } from './pos-client.js';
 
 // Adapter primitives consumers compose against.
 export type { Hex, TxResult, Receipt, ReceiptLog, PreparedTx } from './adapter.js';
@@ -25,7 +20,7 @@ export type { Hex, TxResult, Receipt, ReceiptLog, PreparedTx } from './adapter.j
 // `ethersV6Adapter`, each behind its own subpath) and pass it as
 // `POSClientConfig.parent` / `.child`. Exposed so consumers can type
 // their own adapter-holding wiring.
-export type { Adapter } from './adapter.js';
+export type { Adapter, ReadRequest, WriteRequest } from './adapter.js';
 
 // Networks supported by the address index (currently `'mainnet' | 'amoy'`).
 // The `NetworkAddresses` shape is the index payload — opt in to
@@ -40,8 +35,7 @@ export type { Logger } from './logger.js';
 // `TxOptions` is the public alias; `ContractCallerOptions` is the
 // internal name and is re-exported under the new name to give the
 // public surface a consumer-facing identity.
-export type { ContractCallerOptions as TxOptions } from './internal/contract-caller.js';
+export type { TxOptions } from './internal/contract-caller.js';
 
-// Top-level config for `POSClient.init`. Indirect re-export so the
-// `POSClient` class sources the canonical definition.
-export type POSClientConfig = _POSClientConfig;
+// Top-level config for `POSClient.init`, declared beside the class that takes it.
+export type { POSClientConfig } from './pos-client.js';

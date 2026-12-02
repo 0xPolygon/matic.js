@@ -17,57 +17,119 @@ import { decodeIntegerArgument } from '../internal/decode.js';
 import { pinChainId } from './stake-manager.js';
 
 /**
- * One unbonding request: shares burned and the epoch the request was made
- * in. The contract stores the request epoch, not the unlock epoch: the
- * claim succeeds once `withdrawEpoch + WITHDRAWAL_DELAY <= currentEpoch`
- * (`stakeManager.getWithdrawalDelay()`), so a UI computing the unlock
- * time must add the delay itself.
+ * One pending undelegation: the shares it burned and the epoch it was requested in.
+ *
+ * Returned by {@link ValidatorShare.getUnbondNew} and
+ * {@link ValidatorShare.getUnbond}. Use it to tell whether an undelegation
+ * can be claimed yet. The contract stores the request epoch, not the unlock
+ * epoch: the claim succeeds once `withdrawEpoch` plus the withdrawal delay is
+ * no later than the current epoch (read the delay with
+ * `stakeManager.getWithdrawalDelay()` and the epoch with
+ * `stakeManager.getCurrentEpoch()`), so a UI showing the unlock time must add
+ * the delay itself.
+ * @group Results
  */
 export interface Unbond {
+  /** Number of validator shares burned by the undelegation. */
   shares: bigint;
-  /** Epoch the undelegation was requested in (`sellVoucher_newPOL`), as stored on-chain. */
+  /** Epoch the undelegation was requested in, as stored by the contract. */
   withdrawEpoch: bigint;
 }
 
-/** A delegator's stake in this validator and the exchange rate it was valued at. */
+/**
+ * A delegator's stake with one validator and the exchange rate it was valued at.
+ *
+ * Returned by {@link ValidatorShare.getTotalStake}. Use `stake` to show how
+ * much a delegator has staked with the validator.
+ * @group Results
+ */
 export interface DelegatorStake {
+  /** The delegator's stake, in token base units (wei). */
   stake: bigint;
+  /** The exchange rate the stake was valued at: the POL delegated to the validator per share, multiplied by a fixed precision so that it is a whole number. The precision is 10^29, or 100 for a validator whose id is below 8. `stake` is the delegator's shares × `rate` ÷ precision. {@link ValidatorShare.getExchangeRate} reads the same rate. */
   rate: bigint;
 }
 
+/**
+ * What to pass when delegating to a validator.
+ *
+ * Taken by {@link ValidatorShare.delegate} (POL),
+ * {@link ValidatorShare.delegateMatic} (MATIC) and their `prepare` versions.
+ * {@link DelegateWithPermitParams} extends it.
+ * @group Parameters
+ */
 export interface DelegateParams {
+  /** Amount to delegate, in token base units (wei). */
   amount: bigint;
-  /** Slippage floor: the tx reverts if fewer shares would be minted. */
+  /** Minimum number of validator shares you accept; the transaction reverts if fewer would be minted. The contract mints `amount` × precision ÷ rate shares, with the rate and precision described on {@link ValidatorShare.getExchangeRate}: pass that number to accept no change in the rate, or a little less to tolerate a small one. `0n` accepts any number, so it gives no protection if the rate moves before the transaction is mined. */
   minSharesToMint: bigint;
 }
 
+/**
+ * What to pass when delegating POL with a signed permit instead of an approval.
+ *
+ * Taken by {@link ValidatorShare.delegateWithPermit} and
+ * {@link ValidatorShare.prepareDelegateWithPermit}. Build the permit with
+ * `StakingClient.pol.preparePermit`, sign it with your wallet, and get `v`,
+ * `r` and `s` from {@link splitSignature}.
+ * @group Parameters
+ */
 export interface DelegateWithPermitParams extends DelegateParams {
-  /** The permit deadline that was signed — must match the signed message. */
+  /** The permit deadline that was signed, in Unix seconds. It must equal the signed message's `deadline`: `message.deadline` of the typed data `preparePermit` returned. */
   deadline: bigint;
+  /** The signature's recovery value. Take it from {@link splitSignature}. */
   v: number;
+  /** The signature's first 32 bytes as 0x-prefixed hex. Take it from {@link splitSignature}. */
   r: Hex;
+  /** The signature's second 32 bytes as 0x-prefixed hex. Take it from {@link splitSignature}. */
   s: Hex;
 }
 
+/**
+ * What to pass when undelegating from a validator.
+ *
+ * Taken by {@link ValidatorShare.undelegate} and
+ * {@link ValidatorShare.prepareUndelegate}.
+ * @group Parameters
+ */
 export interface UndelegateParams {
+  /** Amount of stake to undelegate, in token base units (wei). */
   amount: bigint;
-  /** Slippage ceiling: the tx reverts if more shares would be burned. */
+  /** Maximum number of validator shares you accept burning; the transaction reverts if more would be burned. The contract burns `amount` × precision ÷ rate shares, with the rate and precision described on {@link ValidatorShare.getExchangeRate}: pass that number to accept no change in the rate, or a little more to tolerate a small one. */
   maxSharesToBurn: bigint;
 }
 
+/**
+ * Identifies the undelegation to claim.
+ *
+ * Taken by {@link ValidatorShare.claimUndelegated} and
+ * {@link ValidatorShare.prepareClaimUndelegated}.
+ * @group Parameters
+ */
 export interface ClaimUndelegatedParams {
-  /** Unbond nonce returned by the undelegation (see {@link ValidatorShare.getUnbondNonce}). */
+  /** The unbond nonce of the undelegation to claim. {@link ValidatorShare.getUnbondNonce} returns the latest one. */
   nonce: bigint;
 }
 
 /**
- * Every public method wraps a condition the SDK detects in one operation
- * error named for the call: `StakingReadError` for reads,
- * `StakingWriteError` for writes and their `prepare*` twins. A wallet, node
- * or library error is rethrown unchanged.
+ * One validator's share contract on Ethereum: delegate to that validator, claim rewards, undelegate.
+ *
+ * You do not create this yourself. You get one from
+ * `staking.validatorShare(address)`, where `staking` is a {@link StakingClient}
+ * and the address comes from `staking.stakeManager.getValidatorContract`.
+ * Before you delegate, approve the stake manager to spend your POL. Example,
+ * the whole of `examples/staking-delegate.ts`:
+ *
+ * {@includeCode ../../examples/staking-delegate.ts}
+ *
+ * When the SDK detects a problem, a read rejects with `StakingReadError` and
+ * a write or `prepare` call with `StakingWriteError`; the specific condition
+ * is the error's cause. An error from the wallet, the node or your web3
+ * library is rethrown unchanged.
+ * @group Contracts
  */
 export class ValidatorShare {
-  /** The ValidatorShare proxy this instance is bound to. */
+  /** Address of the ValidatorShare proxy contract this handle calls. It is the address passed to `StakingClient.validatorShare`. */
   readonly address: Hex;
   private readonly caller: ContractCaller<typeof ValidatorShareABI>;
   private readonly l1ChainId: number;
@@ -103,7 +165,16 @@ export class ValidatorShare {
 
   // --- writes -------------------------------------------------------
 
-  /** Delegates legacy MATIC: calls `buyVoucher(amount, minSharesToMint)`. */
+  /**
+   * Delegates MATIC to this validator.
+   *
+   * Approve the StakeManager to
+   * spend the MATIC first with `StakingClient.matic.approveStakeManager`. To
+   * delegate POL, use {@link ValidatorShare.delegate}.
+   * @param params - The amount and the minimum shares to mint.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async delegateMatic(params: DelegateParams, options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -117,7 +188,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link delegateMatic}. */
+  /**
+   * Builds the unsigned MATIC delegation transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as {@link ValidatorShare.delegateMatic}; it does not estimate gas
+   * or contact the wallet.
+   * @param params - The amount and the minimum shares to mint.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareDelegateMatic(params: DelegateParams, options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -131,7 +211,17 @@ export class ValidatorShare {
     });
   }
 
-  /** Delegates POL: calls `buyVoucherPOL(amount, minSharesToMint)`. Needs a prior POL approval. */
+  /**
+   * Delegates POL to this validator.
+   *
+   * Approve the StakeManager
+   * to spend the POL first with `StakingClient.pol.approveStakeManager`, or
+   * use {@link ValidatorShare.delegateWithPermit} to skip the approval. Check
+   * the minimum with {@link ValidatorShare.getMinAmount}.
+   * @param params - The amount and the minimum shares to mint.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async delegate(params: DelegateParams, options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -145,7 +235,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link delegate}. */
+  /**
+   * Builds the unsigned POL delegation transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as {@link ValidatorShare.delegate}; it does not estimate gas
+   * or contact the wallet.
+   * @param params - The amount and the minimum shares to mint.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareDelegate(params: DelegateParams, options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -160,8 +259,16 @@ export class ValidatorShare {
   }
 
   /**
-   * Delegates POL with a signed permit instead of a prior approval:
-   * calls `buyVoucherWithPermit(amount, minSharesToMint, deadline, v, r, s)`.
+   * Delegates POL with a signed permit instead of a prior approval.
+   *
+   * Build the permit with `StakingClient.pol.preparePermit`, sign it with your
+   * wallet and split the signature with {@link splitSignature}. Use this only
+   * with an externally owned account: a smart-contract wallet's signature
+   * fails the token's check on-chain, so approve and call
+   * {@link ValidatorShare.delegate} instead.
+   * @param params - The amount, the minimum shares to mint, and the signed permit's deadline, v, r and s.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
    */
   async delegateWithPermit(
     params: DelegateWithPermitParams,
@@ -179,7 +286,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link delegateWithPermit}. */
+  /**
+   * Builds the unsigned permit delegation transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as {@link ValidatorShare.delegateWithPermit}; it does not estimate gas
+   * or contact the wallet.
+   * @param params - The amount, the minimum shares to mint, and the signed permit's deadline, v, r and s.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareDelegateWithPermit(
     params: DelegateWithPermitParams,
     options?: TxOptions
@@ -196,7 +312,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Claims an unlocked unbond: calls `unstakeClaimTokens_newPOL(nonce)`. */
+  /**
+   * Claims the tokens of an undelegation once its withdrawal delay has passed.
+   *
+   * The tokens are paid in POL. Check
+   * that the delay has passed with {@link ValidatorShare.getUnbondNew} (see
+   * {@link Unbond}) before sending.
+   * @param params - The unbond nonce of the undelegation to claim.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async claimUndelegated(params: ClaimUndelegatedParams, options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -210,7 +335,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link claimUndelegated}. */
+  /**
+   * Builds the unsigned undelegation claim transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as {@link ValidatorShare.claimUndelegated}; it does not estimate gas
+   * or contact the wallet.
+   * @param params - The unbond nonce of the undelegation to claim.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareClaimUndelegated(
     params: ClaimUndelegatedParams,
     options?: TxOptions
@@ -227,7 +361,17 @@ export class ValidatorShare {
     });
   }
 
-  /** Starts unbonding: calls `sellVoucher_newPOL(amount, maxSharesToBurn)`. */
+  /**
+   * Starts undelegating stake from this validator.
+   *
+   * The tokens stay
+   * locked for the withdrawal delay; afterwards claim them with
+   * {@link ValidatorShare.claimUndelegated}, using the nonce from
+   * {@link ValidatorShare.getUnbondNonce}.
+   * @param params - The amount to undelegate and the maximum shares to burn.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async undelegate(params: UndelegateParams, options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -241,7 +385,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link undelegate}. */
+  /**
+   * Builds the unsigned undelegation transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It takes the same params as {@link ValidatorShare.undelegate}; it does not estimate gas
+   * or contact the wallet.
+   * @param params - The amount to undelegate and the maximum shares to burn.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareUndelegate(params: UndelegateParams, options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -256,7 +409,14 @@ export class ValidatorShare {
     });
   }
 
-  /** Re-delegates accrued rewards: calls `restakePOL()`. */
+  /**
+   * Adds your accrued delegation rewards with this validator to your stake.
+   *
+   * Check the reward with
+   * {@link ValidatorShare.getLiquidRewards} first.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async restakeRewards(options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -270,7 +430,14 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link restakeRewards}. */
+  /**
+   * Builds the unsigned reward-restake transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It does not estimate gas or contact the wallet.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareRestakeRewards(options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -284,7 +451,14 @@ export class ValidatorShare {
     });
   }
 
-  /** Withdraws accrued rewards: calls `withdrawRewardsPOL()`. */
+  /**
+   * Withdraws your accrued delegation rewards with this validator to your wallet, paid in POL.
+   *
+   * Check the reward with
+   * {@link ValidatorShare.getLiquidRewards} first.
+   * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
+   * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
+   */
   async withdrawRewards(options?: TxOptions): Promise<TxResult> {
     return withOperation({
       error: StakingWriteError,
@@ -298,7 +472,14 @@ export class ValidatorShare {
     });
   }
 
-  /** Unsigned {@link withdrawRewards}. */
+  /**
+   * Builds the unsigned reward-withdrawal transaction without sending it.
+   *
+   * Use it to send through a smart-contract wallet, a batch or another
+   * signer. It does not estimate gas or contact the wallet.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction: the ValidatorShare address as `to` and the encoded call as `data`.
+   */
   async prepareWithdrawRewards(options?: TxOptions): Promise<PreparedTx> {
     return withOperation({
       error: StakingWriteError,
@@ -314,7 +495,19 @@ export class ValidatorShare {
 
   // --- reads --------------------------------------------------------
 
-  /** Reads `exchangeRate()`. */
+  /**
+   * Reads this validator's current share exchange rate.
+   *
+   * The rate is the POL delegated to this validator per share, multiplied by
+   * a fixed precision so that it is a whole number: tokens = shares × rate ÷
+   * precision, and shares = tokens × precision ÷ rate. The precision is
+   * 10^29, or 100 for a validator whose id is below 8. A validator with no
+   * shares yet has a rate equal to the precision, which is one token per
+   * share. Use it to work out `minSharesToMint` for a delegation and
+   * `maxSharesToBurn` for an undelegation.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The exchange rate, scaled by the precision described above.
+   */
   async getExchangeRate(options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -328,7 +521,15 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `getLiquidRewards(user)`. */
+  /**
+   * Reads a delegator's unclaimed rewards with this validator.
+   *
+   * Use it to show pending rewards, or before
+   * {@link ValidatorShare.withdrawRewards} or {@link ValidatorShare.restakeRewards}.
+   * @param params - `user`: the 0x-prefixed address of the delegator.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The unclaimed rewards, in token base units (wei).
+   */
   async getLiquidRewards(params: { user: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -342,7 +543,13 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `minAmount()` — the smallest delegation the contract accepts. */
+  /**
+   * Reads the smallest delegation this validator's contract accepts.
+   *
+   * Check it before calling {@link ValidatorShare.delegate}.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The minimum amount, in token base units (wei).
+   */
   async getMinAmount(options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -356,7 +563,15 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `balanceOf(user)` — the delegator's shares, not tokens. */
+  /**
+   * Reads how many validator shares a delegator holds.
+   *
+   * This is a share count, not a token amount; for the staked token amount
+   * use {@link ValidatorShare.getTotalStake}.
+   * @param params - `user`: the 0x-prefixed address of the delegator.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The delegator's share balance.
+   */
   async getBalance(params: { user: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -370,7 +585,16 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `getTotalStake(user)`. */
+  /**
+   * Reads a delegator's total stake with this validator.
+   *
+   * Use it to show a delegator what their delegation is worth in POL. The
+   * stake changes with the validator's exchange rate, so read it again
+   * before you show it.
+   * @param params - `user`: the 0x-prefixed address of the delegator.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The delegator's stake and the exchange rate it was valued at.
+   */
   async getTotalStake(params: { user: Hex }, options?: TxOptions): Promise<DelegatorStake> {
     return withOperation({
       error: StakingReadError,
@@ -387,7 +611,17 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads the legacy single-slot `unbonds(user)`. */
+  /**
+   * Reads an undelegation that was made outside this SDK, through the contract's earlier undelegate call.
+   *
+   * Use it when a delegation reverts for an account that undelegated that
+   * way: the contract refuses a new delegation, and `restakeRewards`, while
+   * this record still holds shares. Undelegations made with {@link ValidatorShare.undelegate} are not
+   * here; read those with {@link ValidatorShare.getUnbondNew}.
+   * @param params - `user`: the 0x-prefixed address of the delegator.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The stored shares and request epoch.
+   */
   async getUnbond(params: { user: Hex }, options?: TxOptions): Promise<Unbond> {
     return withOperation({
       error: StakingReadError,
@@ -404,7 +638,15 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `unbonds_new(user, nonce)`. */
+  /**
+   * Reads one of a delegator's pending undelegations by its unbond nonce.
+   *
+   * Use it to check whether an undelegation can be claimed with
+   * {@link ValidatorShare.claimUndelegated}; see {@link Unbond} for the rule.
+   * @param params - `user`: the 0x-prefixed delegator address; `nonce`: the unbond nonce, for example from {@link ValidatorShare.getUnbondNonce}.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The undelegation's shares and request epoch.
+   */
   async getUnbondNew(params: { user: Hex; nonce: bigint }, options?: TxOptions): Promise<Unbond> {
     return withOperation({
       error: StakingReadError,
@@ -425,7 +667,15 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `unbondNonces(user)` — the nonce of the user's latest unbond. */
+  /**
+   * Reads the nonce of a delegator's latest undelegation.
+   *
+   * Pass it to {@link ValidatorShare.getUnbondNew} or
+   * {@link ValidatorShare.claimUndelegated}.
+   * @param params - `user`: the 0x-prefixed address of the delegator.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The latest unbond nonce.
+   */
   async getUnbondNonce(params: { user: Hex }, options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,
@@ -439,7 +689,13 @@ export class ValidatorShare {
     });
   }
 
-  /** Reads `validatorId()`. */
+  /**
+   * Reads the ID of the validator this ValidatorShare contract belongs to.
+   *
+   * Use it with the StakeManager methods that take a validator ID.
+   * @param options - Optional read settings; only `blockTag` is used.
+   * @returns The validator's ID.
+   */
   async getValidatorId(options?: TxOptions): Promise<bigint> {
     return withOperation({
       error: StakingReadError,

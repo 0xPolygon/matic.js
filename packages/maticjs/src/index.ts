@@ -43,6 +43,8 @@
  *
  * No `export default`. Every export is named so consumers' tree-shakers
  * see exactly what they pull in.
+ 
+ * @module PoS bridge
  */
 
 // Top-level entry point.
@@ -176,10 +178,12 @@ export type {
   NetworkAddresses,
   POSClientConfig,
   PreparedTx,
+  ReadRequest,
   Receipt,
   ReceiptLog,
   TxOptions,
-  TxResult
+  TxResult,
+  WriteRequest
 } from './types.js';
 
 // Named types for every value POSClient hands out, so consumers can

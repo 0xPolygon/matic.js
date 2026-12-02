@@ -56,56 +56,73 @@ import { readPlasmaWithdrawStatus } from './withdraw-status.js';
 const DEFAULT_PROOF_CONCURRENCY = 4;
 
 interface PlasmaClientBaseConfig {
-  /** Polygon network: `'mainnet'` or `'amoy'`. */
+  /** The Polygon network to use: `'mainnet'` (Ethereum and Polygon PoS) or `'amoy'` (Sepolia and the Amoy testnet). */
   network: Network;
+  // The SDK never imports viem or ethers itself; the adapter is the only bridge to them.
   /**
-   * Parent-chain (Ethereum) adapter, built with the factory for the library
-   * you use (`viemAdapter`, `ethersV5Adapter`, `ethersV6Adapter`). The SDK
-   * never imports viem or ethers itself.
+   * The adapter for Ethereum (Sepolia on `'amoy'`), built with the factory for
+   * the library you use (`viemAdapter`, `ethersV5Adapter` or `ethersV6Adapter`).
+   * Deposits, confirms, exit processing and status reads go through it.
    */
   parent: Adapter;
-  /** Child-chain (Polygon) adapter; built the same way as `parent`. */
+  /** The adapter for Polygon, built the same way as `parent`. Burns and Polygon balance reads go through it. */
   child: Adapter;
-  /** Optional structural logger; defaults to a no-op. */
+  /** An optional logger for the client's diagnostic output; when omitted nothing is logged. */
   logger?: Logger;
+  // Polygon mainnet blocks routinely hold 280+ transactions; fetching all their
+  // receipts at once trips RPC rate limits, hence the small default.
   /**
-   * Maximum concurrent receipt-fetch RPCs while building an exit proof.
-   * Polygon mainnet blocks routinely hold 280+ transactions; fetching them
-   * all at once trips RPC rate limits. Default: 4.
+   * The most receipt requests sent at once while an exit proof is built
+   * locally. Must be a positive integer; default 4. Lower it if your RPC
+   * provider rate-limits you during a confirm.
    */
   proofConcurrency?: number;
   /**
-   * Base URL of a Polygon proof-generation API. Optional: when omitted,
-   * `confirmWithdrawFast` throws `ProofApiNotSetError` and every exit payload
-   * is built locally from RPC.
+   * Base URL of a proof-generation API, used by `confirmWithdrawFast`.
+   * Polygon's is `'https://proof-generator.polygon.technology'`; there is no
+   * default. When omitted, `confirmWithdrawFast` rejects with an `ExitError`
+   * whose cause is `ProofApiNotSetError`, and you use `confirmWithdraw`, which
+   * builds the proof from RPC.
    */
   proofGenerationApiUrl?: string;
+  // Reading at 'latest' can observe a checkpoint that is reorged out before the
+  // exit payload reaches the parent chain.
   /**
-   * Parent-chain block tag the checkpoint reads pin to. Defaults to `'safe'`:
-   * reading at `'latest'` can observe a checkpoint that is reorged out before
-   * the exit payload reaches the parent chain.
+   * The Ethereum block tag that checkpoint reads use. Default `'safe'`, so an
+   * exit is not built on a checkpoint that a reorganisation could remove.
    */
   rootChainDefaultBlock?: BlockTag;
+  // Declared by the consumer's own code, never read from the RPC.
   /**
-   * Chain ids for forks and devnets whose ids differ from the `network`
-   * preset. When given they replace the network pin: writes on `parent` are
-   * checked against `chainIds.parent` and writes on `child` against
-   * `chainIds.child`, and a signer or RPC on any other chain is refused with
-   * `UnsupportedNetworkError` before anything is signed. Declared by your
-   * own code, never read from the RPC. Each must be a positive safe integer.
+   * Chain ids to use instead of the `network` defaults, for a fork or devnet.
+   * Every write through `parent` must be on `chainIds.parent` and every write
+   * through `child` on `chainIds.child`, unless the call sets its own
+   * `chainId` in its options, which is then checked instead: when the wallet (viem) or signer
+   * (ethers) that signs reports any other chain, the write rejects, before
+   * anything is signed, with its operation error, whose cause is
+   * `UnsupportedNetworkError`. The chain of an RPC that only reads (viem's
+   * `public`, or an ethers `provider` the signer is not connected to) is not
+   * checked. Each must be a positive safe integer.
    */
   chainIds?: { parent: number; child: number };
 }
 
-/** Fixed addresses: the address index is never read, so its options are not accepted. */
+/**
+ * The options for PlasmaClient.init when you supply the contract addresses yourself.
+ *
+ * One of the two forms of the `PlasmaClient.init` options. You build this object
+ * and pass it to `PlasmaClient.init` when the client must not download the
+ * addresses, for example on a private network or behind a firewall. The
+ * address index options are not accepted in this form.
+ */
 interface PlasmaClientFixedAddressesConfig extends PlasmaClientBaseConfig {
+  // Keys outside the seven are ignored, so a PoS bridge index passed here fails
+  // naming the Plasma keys it lacks.
   /**
-   * Pre-resolved addresses; the SDK then never reaches the address index.
-   * The seven Plasma addresses ({@link PlasmaAddresses}); an absent or
-   * malformed one rejects `init` with an `InitError` whose `cause` is a
-   * `ContractNotAvailableOnNetworkError`.
-   * Keys outside the seven are ignored, so a PoS bridge index passed here
-   * fails naming the Plasma keys it lacks.
+   * The seven Plasma contract addresses to use for the client's whole life
+   * ({@link PlasmaAddresses}). An absent or malformed one rejects `init` with
+   * an `InitError` whose `cause` is a `ContractNotAvailableOnNetworkError`.
+   * Other keys are ignored.
    */
   addresses: PlasmaAddresses;
   addressIndexUrl?: never;
@@ -113,34 +130,82 @@ interface PlasmaClientFixedAddressesConfig extends PlasmaClientBaseConfig {
   onAddressRefreshError?: never;
 }
 
-/** Addresses from the address index, which these options tune. */
+/**
+ * The options for PlasmaClient.init when the client downloads the contract addresses.
+ *
+ * One of the two forms of the `PlasmaClient.init` options, and the usual one. You
+ * build this object and pass it to `PlasmaClient.init`; only `network`,
+ * `parent` and `child` are required. The client fetches the addresses from
+ * the address index for the network and keeps them fresh.
+ */
 interface PlasmaClientIndexedAddressesConfig extends PlasmaClientBaseConfig {
   addresses?: undefined;
-  /** Override the address-index base URL (staging mirrors, air-gapped deployments). */
+  /** Base URL of the address index to fetch from, for a mirror or a private copy. */
   addressIndexUrl?: string;
-  /** Address cache TTL in milliseconds. Default 1 hour. */
+  /** How long fetched addresses are cached before a background refresh, in milliseconds. Default 1 hour. */
   addressTTLMs?: number;
-  /** Invoked when a background address refresh fails; defaults to `logger.warn`. */
+  /** Called when a background address refresh fails, while the last good addresses keep being used; default logs a warning. */
   onAddressRefreshError?: (err: Error) => void;
 }
 
 /**
- * Either pre-resolved `addresses`, or the address index with its options. The
- * index options cannot be combined with `addresses`, which skips the index.
+ * The options you pass to PlasmaClient.init to create a Plasma bridge client.
+ *
+ * Always required: `network` (`'mainnet'` or `'amoy'`), `parent` (an adapter
+ * for Ethereum, or Sepolia on `'amoy'`) and `child` (an adapter for Polygon).
+ * Optional: `logger`, `proofConcurrency` (most receipt requests at once while
+ * building an exit proof, default 4), `proofGenerationApiUrl` (needed only for
+ * `confirmWithdrawFast` and `prepareConfirmWithdrawFast`), `rootChainDefaultBlock` (block tag for checkpoint
+ * reads, default `'safe'`) and `chainIds` (`{ parent, child }` for a fork or
+ * devnet).
+ *
+ * Contract addresses come one of two ways. Leave `addresses` out and the
+ * client fetches them from the address index, tuned by `addressIndexUrl`,
+ * `addressTTLMs` and `onAddressRefreshError`. Or pass `addresses`
+ * ({@link PlasmaAddresses}) to fix them yourself; then the three index
+ * options must be left out, and TypeScript rejects an object that has both.
+ * @interface
+ * @group Client
  */
 export type PlasmaClientConfig =
   | PlasmaClientFixedAddressesConfig
   | PlasmaClientIndexedAddressesConfig;
 
-/** The `processExits` argument: the tokens whose exit queues to process. */
+/**
+ * The argument to PlasmaClient.processExits: which tokens' exit queues to process.
+ *
+ * You build it yourself. Use it when you pay out queued exits for one or more
+ * tokens at once; for a single token, `completeWithdraw` on its Ethereum
+ * handle does the same job.
+ * @group Advanced
+ */
 export interface ProcessExitsParams {
+  /**
+   * 0x-prefixed Ethereum token addresses whose exit queues to process. A
+   * Polygon native-token burn is queued under the MATIC token, so name the
+   * MATIC token for it.
+   */
   tokens: readonly Hex[];
 }
 
-/** The type of `parent` and `child`: token handles for one chain; each call returns a fresh, cheap handle. */
+/**
+ * The factory for token handles on one chain of the Plasma bridge.
+ *
+ * You never create one yourself: it is client.parent (Ethereum) or
+ * client.child (Polygon) on a {@link PlasmaClient}. Call its `erc20` method to
+ * get a handle for the token you want to deposit, burn or exit.
+ * @group Tokens
+ * @inline
+ * @hidden
+ */
 export interface PlasmaTokenHandleFactory<Token> {
-  /** ERC-20 handle for the token at `addr` on this chain. */
-  erc20(addr: Hex): Token;
+  /**
+   * Returns a handle for one ERC-20 token on this chain. Each call makes a new
+   * handle; making one sends no request.
+   * @param addr - 0x-prefixed address of the token contract on this chain.
+   * @returns The token handle whose methods run the deposit and withdrawal steps for that token.
+   */
+  erc20: (addr: Hex) => Token;
 }
 
 /**
@@ -184,10 +249,35 @@ function burnReaderOver(exitProof: ExitProofBuilder): PlasmaBurnReader {
   };
 }
 
+/**
+ * The client for the Plasma bridge: move ERC-20 tokens between Ethereum and Polygon, and follow a withdrawal to its payout.
+ *
+ * Before you create one you need two adapters, one for Ethereum and one for
+ * Polygon, made with `viemAdapter`, `ethersV6Adapter` or `ethersV5Adapter`.
+ * Example, the whole of `examples/plasma-client.ts`:
+ *
+ * {@includeCode ../../examples/plasma-client.ts}
+ *
+ * Token operations are on handles you get from the client:
+ * `plasma.parent.erc20(address)` is a token on Ethereum and
+ * `plasma.child.erc20(address)` is the same token on Polygon. A withdrawal has
+ * three steps: a burn on Polygon, a confirm on Ethereum once the burn is
+ * checkpointed, and a payout on Ethereum once the exit's waiting period has
+ * ended. `getWithdrawStatus` says which step is next.
+ * @group Client
+ */
 export class PlasmaClient {
-  /** Parent-chain (Ethereum) token handles. */
+  /**
+   * Token handles on Ethereum, provided by the client: call `plasma.parent.erc20(address)` with the token's address on Ethereum.
+   * Use an Ethereum handle to approve and deposit, and to confirm, complete
+   * and check a withdrawal.
+   */
   readonly parent: PlasmaTokenHandleFactory<PlasmaParentERC20>;
-  /** Child-chain (Polygon) token handles. */
+  /**
+   * Token handles on Polygon, provided by the client: call `plasma.child.erc20(address)` with the token's address on Polygon.
+   * Use a Polygon handle to read a balance and to burn tokens, which starts a
+   * withdrawal.
+   */
   readonly child: PlasmaTokenHandleFactory<PlasmaChildERC20>;
 
   private readonly resolveAddresses: () => Promise<PlasmaAddresses>;
@@ -211,9 +301,16 @@ export class PlasmaClient {
   }
 
   /**
-   * Build a `PlasmaClient`. Performs one foreground address-index fetch so a
-   * misconfigured network, URL or override fails here rather than on the
-   * first transaction.
+   * Creates a Plasma bridge client; this is the only way to get one.
+   *
+   * It fetches (or validates) the contract addresses once before returning, so
+   * a wrong network, index URL or address override fails here rather than on
+   * your first transaction. When the SDK detects a problem it rejects with an `InitError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   *
+   * The example at the top of this page shows a complete call, including the adapters.
+   *
+   * @param config - The network, an adapter for each chain, and optional settings. See {@link PlasmaClientConfig} for every field.
+   * @returns A ready client whose parent and child properties give token handles.
    */
   static async init(config: PlasmaClientConfig): Promise<PlasmaClient> {
     return withOperation({
@@ -370,15 +467,15 @@ export class PlasmaClient {
   }
 
   /**
-   * The seven Plasma addresses the client uses, and no others: the PoS
-   * bridge addresses are not part of this client's index. All seven are
-   * always present. A background refresh of the address index that drops one
-   * is rejected whole, so this keeps returning the last good addresses and
-   * `onAddressRefreshError` is called.
+   * Returns the seven Ethereum contract addresses this client uses.
    *
-   * Pair them with the vendored ABIs at `@polygonlabs/maticjs/plasma/abi`
-   * (and `RootChainABI` from `@polygonlabs/maticjs/abi`) and your own client to
-   * call a contract method the SDK does not wrap.
+   * Use them with the ABIs at `@polygonlabs/maticjs/plasma/abi` (and
+   * `RootChainABI` from `@polygonlabs/maticjs/abi`) and your own library to
+   * call a contract method the client does not wrap. All seven are always
+   * present: if a background refresh of the address index lacks one, the
+   * refresh is rejected, the last good addresses keep being returned and
+   * `onAddressRefreshError` is called. When the SDK detects a problem it rejects with an `AddressLookupError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @returns The current {@link PlasmaAddresses}.
    */
   async getAddresses(): Promise<PlasmaAddresses> {
     return withOperation({
@@ -389,20 +486,28 @@ export class PlasmaClient {
   }
 
   /**
-   * Process the exit queues of `tokens`, paying out every exit whose waiting
-   * period has ended. One token calls `processExits`, several call
-   * `processExitsBatch`. Name the token the exit was queued under: for a
-   * native-token burn that is the legacy MATIC token, even though it pays POL
-   * (a POL handle's `completeWithdraw` does that mapping for you).
+   * Sends one Ethereum transaction that processes the exit queues of several tokens.
    *
-   * Throws `ExitQueueEmptyError`, sending nothing, when no token has a queued
-   * exit; someone else may already have processed yours, so read
-   * `getWithdrawStatus` before retrying. Without `options.gasLimit` the limit
-   * is the node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` per queued
-   * exit, capped at `MAX_PROCESS_EXITS_GAS_LIMIT`. A `gasLimit` below the
-   * floor (`ON_FINALIZE_GAS_LIMIT + PRE_LOOP_GAS_ALLOWANCE`) cannot start the
-   * contract's exit loop and is refused with `ExitGasLimitTooLowError`; one at
-   * or above it is used exactly as given and can still process nothing.
+   * Every exit in those queues whose waiting period has ended is paid out,
+   * yours and other people's. This is the last step of a withdrawal; for one
+   * token, `completeWithdraw` on its Ethereum handle does the same. Name the
+   * token each exit was queued under: for a Polygon native-token burn that is
+   * the MATIC token, even though it pays out POL.
+   *
+   * When no token has a queued exit it rejects with an `ExitError` whose cause
+   * is `ExitQueueEmptyError`, and sends nothing; someone else may already have processed yours, so read
+   * `getWithdrawStatus` before retrying. Without `options.gasLimit` the gas
+   * limit is the node's estimate plus 350,000 gas per queued exit, and never
+   * more than 16,000,000. A
+   * `gasLimit` too low to start the contract's exit loop is refused with an
+   * `ExitError` whose cause is `ExitGasLimitTooLowError`; a higher one is
+   * used exactly as given and can still process nothing if it is too small.
+   * Every problem the SDK detects arrives this way, as an `ExitError` whose
+   * cause names the condition; an error from the wallet, the node or your web3
+   * library is rethrown unchanged.
+   * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async processExits(
     params: ProcessExitsParams,
@@ -416,7 +521,7 @@ export class PlasmaClient {
   }
 
   /**
-   * Same as {@link processExits} but returns the unsigned `{ to, data, value? }`.
+   * Builds the processExits transaction without sending it, for a smart wallet, batcher or your own signer.
    *
    * **The sender MUST set the transaction's gas limit to at least
    * {@link getProcessExitsGasLimit}.** The result carries no gas, and a smart
@@ -424,7 +529,11 @@ export class PlasmaClient {
    * node's estimate, which is the gas the run used. The contract's exit loop
    * needs more than that at its start and stops silently, without reverting,
    * when it has less, so a transaction sized by the estimate alone succeeds
-   * and processes nothing.
+   * and processes nothing. Rejects with an `ExitError` whose cause is
+   * `ExitQueueEmptyError` when no token has a queued exit.
+   * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
+   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` is checked against the least the contract's exit loop needs and is not part of the transaction returned; `from` and the other fields are ignored.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
    */
   async prepareProcessExits(
     params: ProcessExitsParams,
@@ -437,23 +546,26 @@ export class PlasmaClient {
     });
   }
 
+  // The value is computed by the same code the write runs, so the two agree.
   /**
-   * The gas limit {@link processExits} sends when you pass no `gasLimit`: the
-   * node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every queued exit of
-   * `tokens`, capped at `MAX_PROCESS_EXITS_GAS_LIMIT`. Use it as the gas limit
-   * of a transaction you send from {@link prepareProcessExits}.
+   * Returns the gas limit to set on a processExits transaction that you send yourself.
    *
-   * **The sender MUST set at least this value.** The contract's exit loop
-   * stops silently, without reverting, once the gas left falls to its
-   * `ON_FINALIZE_GAS_LIMIT`. A wallet's own estimate is the gas the run used,
+   * It is the limit {@link processExits} uses when you pass no `gasLimit`: the
+   * node's estimate plus 350,000 gas for every queued exit of the tokens, and
+   * never more than 16,000,000. Use it with {@link prepareProcessExits}.
+   *
+   * **The sender MUST set at least this value.** The contract pays out exits
+   * one after another and stops, without reverting, once the gas left falls
+   * to a threshold the contract sets (300,000 gas in the contract's source). A wallet's own estimate is the gas the run used,
    * not the gas left the loop needs when it starts, so a transaction sized by
    * that estimate alone succeeds and processes nothing.
    *
-   * The value is computed by the same code the write runs, so the two agree.
-   * It estimates as `options.from`, or as the adapter's signer; pass `from`
-   * when the adapter has neither. Throws `ExitQueueEmptyError`, as
-   * `processExits` does, when no token has a queued exit. A failure from
-   * your library, wallet or RPC reaches you unchanged.
+   * Rejects with an `ExitError` whose cause is `ExitQueueEmptyError`, as
+   * `processExits` does, when no token has a queued exit. A failure from your
+   * library, wallet or RPC reaches you unchanged.
+   * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
+   * @param options - Optional overrides; only `from` and `value` are used, for the gas estimate. `from` is the 0x-prefixed sender to estimate as; the viem adapter needs it when it has no account.
+   * @returns The gas limit, in gas units.
    */
   async getProcessExitsGasLimit(
     params: ProcessExitsParams,
@@ -467,21 +579,26 @@ export class PlasmaClient {
   }
 
   /**
-   * Where a burn stands on the exit path: `{ exited: true }`, or
-   * `{ exited: false, reason }`, with the reason naming what the withdrawal
-   * is waiting for (`'pending'`, `'not-checkpointed'`, `'not-confirmed'`,
-   * `'in-exit-window'`, `'ready-to-process'`).
+   * Reads how far a Plasma withdrawal has got, from its Polygon burn to the final payout on Ethereum.
    *
-   * Pass the transaction `confirmWithdraw` returned as `confirmTxHash`. The
-   * contracts keep no lookup from a burn to its exit, so without it a
+   * The answer is `{ exited: true }`, or `{ exited: false, reason }`, with the
+   * reason naming what the withdrawal is waiting for (`'pending'`,
+   * `'not-checkpointed'`, `'not-confirmed'`, `'in-exit-window'`,
+   * `'ready-to-process'`). Poll it to know when to confirm and when to
+   * complete. It gives the same answer as `getWithdrawStatus` on an Ethereum
+   * token handle.
+   *
+   * Pass the mined confirm transaction's hash (`transactionHash` of the receipt
+   * from `confirmWithdraw(…).confirmed()`) as `confirmTxHash`. An exit
+   * can only be found from its confirm transaction, so without it a
    * checkpointed burn reads `'not-confirmed'`, even when the exit was already
    * processed; that answer cannot tell 'never confirmed' from 'confirmed, hash
    * not supplied'. If you lost the hash, do not call `confirmWithdraw` again
-   * (a new confirm for an exit that already exists reverts): find the confirm
+   * (a new confirm for an exit that already exists is refused by the contract): find the confirm
    * transaction and pass its hash. `{ exited: true }` means the exit was
    * processed (its exit token is gone), not that the payout succeeded in full.
    *
-   * Known limit: a chain reorganisation on the parent chain in the short
+   * Known limit: a chain reorganisation on Ethereum in the short
    * window between the exit's processing and this read can make the answer
    * briefly stale.
    * A node that is behind the block of the confirm transaction answers
@@ -489,13 +606,16 @@ export class PlasmaClient {
    * processed or its waiting period has ended; a later read from a node that
    * has caught up answers correctly.
    *
-   * A `confirmTxHash` that did not
-   * start an exit for this burn rejects with `ExitNotStartedError`, and so
-   * does a burn whose receipt has no Plasma `Withdraw` log (a PoS burn passed
-   * by mistake) with `LogNotFoundInReceiptError`. Both arrive as the `cause`
-   * of the `BridgeStatusError` this method rejects with; find them with
+   * A `confirmTxHash` that did not start an exit for this burn makes this
+   * method reject with a `BridgeStatusError` whose cause is
+   * `ExitNotStartedError`. A burn whose receipt has no Plasma `Withdraw` log
+   * (a burn that was mined and reverted, or a PoS burn passed by mistake)
+   * makes it reject with a `BridgeStatusError` whose cause is
+   * `LogNotFoundInReceiptError`. Find them with
    * `ExitNotStartedError.find(err)` and `LogNotFoundInReceiptError.find(err)`.
    * Without `confirmTxHash` the burn's log is never read.
+   * @param params - The burn's transaction hash, and the confirm's transaction hash when you have it; see {@link PlasmaWithdrawStatusParams}.
+   * @returns Where the withdrawal stands; see {@link PlasmaWithdrawStatus}.
    */
   async getWithdrawStatus(params: PlasmaWithdrawStatusParams): Promise<PlasmaWithdrawStatus> {
     return withOperation({
