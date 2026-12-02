@@ -33,13 +33,58 @@ const docsNavigationSchema = z.object({
   navigation: z.object({ tabs: z.array(z.object({ groups: z.array(z.unknown()) })) })
 });
 
+// A server that cannot be reached is a mistake in how the check was started, not a failure of
+// a page: it gets one line that names the URL and the cause, and no stack.
+class Unreachable extends Error {}
+
+// The reason fetch gives for a request that got no answer. Node's fetch throws a TypeError
+// "fetch failed" whose cause holds the reason, one per address tried when there are several.
+const unreachableCause = (err: unknown): string => {
+  const cause = err instanceof Error ? err.cause : undefined;
+  if (cause instanceof AggregateError) {
+    const first: unknown = cause.errors[0];
+    if (first instanceof Error) return first.message;
+  }
+  if (cause instanceof Error) return cause.message;
+  return err instanceof Error ? err.message : String(err);
+};
+
+const fetchServed = async ({ base, url }: { base: string; url: string }): Promise<Response> => {
+  try {
+    return await fetch(url);
+  } catch (err) {
+    throw new Unreachable(
+      'served-pages: cannot reach ' +
+        base +
+        ' (' +
+        unreachableCause(err) +
+        '): start a preview of docs/reference first'
+    );
+  }
+};
+
 const main = async (): Promise<number> => {
   const base = process.argv[2];
   if (base === undefined || base === '') {
     console.error('Usage: node docs-build/steps/served-pages.ts <baseUrl>');
     return 2;
   }
+  if (!URL.canParse(base)) {
+    console.error('served-pages: ' + base + ' is not a URL: pass the address of a preview');
+    return 2;
+  }
+  try {
+    // One request before any page, so a server that is not there is named at once.
+    await fetchServed({ base, url: base });
+    return await checkServed(base);
+  } catch (err) {
+    if (!(err instanceof Unreachable)) throw err;
+    console.error(err.message);
+    return 1;
+  }
+};
 
+const checkServed = async (base: string): Promise<number> => {
   const docs = readJson({ file: docsJson, schema: docsNavigationSchema });
   const sidebar = navigationSlugs(docs.navigation.tabs.flatMap((t) => t.groups));
   const errorPages = listFiles({ dir: path.join(siteDir, ERROR_PAGES_DIR) }).map(
@@ -49,7 +94,7 @@ const main = async (): Promise<number> => {
 
   const result = await checkServedPages({
     fetchPage: async (slug) => {
-      const res = await fetch(base + '/' + slug);
+      const res = await fetchServed({ base, url: base + '/' + slug });
       return { status: res.status, html: res.status === 200 ? await res.text() : '' };
     },
     slugs,
