@@ -75,6 +75,8 @@
     "codegen-drift-check": "pnpm run codegen && git diff --exit-code -- src/abi",
     "prepublishOnly": "pnpm run build",
     "typecheck": "tsc --noEmit",
+    "typecheck:examples": "tsc -p examples/tsconfig.json && tsc -p examples/ethers-v5/tsconfig.json",
+    "examples:run": "vitest run --config examples/vitest.config.ts",
     "test": "vitest run",
     "test:pack": "node scripts/pack-smoke.mjs && node scripts/check-builtin-adapter-registry.mjs",
     "check:contract-calls": "node scripts/check-contract-calls.mjs",
