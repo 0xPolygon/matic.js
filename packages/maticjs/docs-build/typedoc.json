@@ -58,7 +58,7 @@
   ],
   "sort": ["kind", "alphabetical-ignoring-documents"],
   "pretty": false,
-  "plugin": ["./typedoc-plugin-reference.mjs"],
+  "plugin": ["./lib/plugin/plugin.ts"],
   "externalSymbolLinkMappings": {
     "viem": {
       "PublicClient": "https://viem.sh/docs/clients/public",
