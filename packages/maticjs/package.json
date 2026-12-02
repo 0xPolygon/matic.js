@@ -175,7 +175,7 @@
     "ethers-v5": "npm:ethers@^5.8.0",
     "rimraf": "^5.0.0",
     "tsup": "8.3.0",
-    "typedoc": "^0.28.20",
+    "typedoc": "0.28.20",
     "typescript": "^5.9.3",
     "vitest": "^3.0.0"
   }

@@ -17,3 +17,7 @@ packages/maticjs/src/vendor/
 # generator's raw output against these files, so Prettier must not reformat them.
 packages/maticjs/docs/reference/
 packages/maticjs/examples/generated/
+
+# Written by pnpm in its own format; Prettier must not reformat it (lint-staged
+# passes staged *.yaml files to Prettier).
+pnpm-lock.yaml

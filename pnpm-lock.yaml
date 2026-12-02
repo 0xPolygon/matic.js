@@ -131,7 +131,7 @@ importers:
         specifier: 8.3.0
         version: 8.3.0(jiti@2.6.1)(postcss@8.5.8)(typescript@5.9.3)(yaml@2.9.1)
       typedoc:
-        specifier: ^0.28.20
+        specifier: 0.28.20
         version: 0.28.20(typescript@5.9.3)
       typescript:
         specifier: ^5.9.3
