@@ -160,7 +160,7 @@
     "@ethereumjs/mpt": "10.1.2",
     "@ethereumjs/rlp": "10.1.2",
     "@noble/hashes": "2.2.0",
-    "@polygonlabs/verror": "^1.1.0"
+    "@polygonlabs/verror": "^1.2.0"
   },
   "devDependencies": {
     "@polygonlabs/meta": "^1.1.1",
