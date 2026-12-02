@@ -55,7 +55,7 @@ export const checkAdvancedUse = ({
   for (const program of programs) {
     const checker = program.getTypeChecker();
     for (const source of program.getSourceFiles()) {
-      const rel = path.relative(examplesDir, source.fileName);
+      const rel = path.relative(examplesDir, source.fileName).split(path.sep).join('/');
       if (
         rel.startsWith('..') ||
         rel.includes('node_modules') ||

@@ -27,7 +27,7 @@ describe('buildSteps', () => {
   // reaches it.
   it('every step entry exists', () => {
     const entries = buildSteps()
-      .map((step) => /docs-build\/steps\/([\w-]+)\.ts/.exec(step.command)?.[1])
+      .map((step) => /docs-build[\\/]steps[\\/]([\w-]+)\.ts/.exec(step.command)?.[1])
       .filter((name) => name !== undefined);
     expect(entries).length(10);
     for (const name of [...entries, 'served-pages'])

@@ -126,8 +126,9 @@ export const buildSteps = (): Step[] => {
     },
     // No everyday example may call a member the reference files under an Advanced group.
     entryStep({ name: 'advanced-use', entry: 'advanced-use' }),
-    // The reference pages and their sidebar groups, as MDX. The old pages go first so that a
-    // page the source stopped producing does not stay behind.
+    // The reference pages and their sidebar groups, as MDX. The reference step clears its own
+    // output; `sdk-artifacts` is where the docs platform's own TypeDoc import writes, and
+    // pages from that import must not be served beside the ones built here.
     {
       ...entryStep({ name: 'reference-pages', entry: 'reference' }),
       run: async () => {
