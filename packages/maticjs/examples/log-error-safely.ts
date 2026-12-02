@@ -7,8 +7,8 @@ import { viemAdapter } from '@polygonlabs/maticjs/viem';
 // serializeError comes from @polygonlabs/verror 1.2.0 or later; install it beside this package.
 import { serializeError } from '@polygonlabs/verror';
 
-// sanitiseError replaces every token= value with ***. serializeError then reduces every URL
-// in a viem or ethers RPC request error to its origin, which also removes a key in the path.
+// sanitiseError replaces each token= query value with ***. serializeError then reduces every
+// http(s) URL in a viem or ethers RPC request error to its origin, removing a key in the path.
 function logFailure(what: string, err: unknown): void {
   console.error(what, JSON.stringify(serializeError(sanitiseError(err))));
 }

@@ -817,25 +817,33 @@ if you support ethers v5 wallets.
 
 ### Secrets in error messages
 
-Many RPC providers put an API key in the endpoint URL, as a `token=` query
-parameter or as part of the path, and an RPC error repeats that URL. Removing
-such a key from errors is best effort:
+Many RPC providers put an API key in the endpoint URL, as a query parameter
+such as `token=` or as part of the path, and an RPC error repeats that URL.
+Removing such a key from errors is best effort. A `token` query parameter
+below is a `token=` right after `?`, `&`, `#` or `;`.
 
-- Errors the SDK raises have every `token=` value replaced with `***` in
-  their message, `info` and cause, and again in every string of
-  `toJSON()`. Requests to `addressIndexUrl` and `proofGenerationApiUrl`
-  show every query value as `***`. A key in the URL path is kept.
+- Errors the SDK raises have the value of each `token` query parameter
+  replaced with `***` in their message, `info` and cause, and again in
+  every string of `toJSON()`. A `token=` elsewhere in a string, such as
+  `invalid token=…` in a quoted response body, is kept. Requests to
+  `addressIndexUrl` and `proofGenerationApiUrl` show every query value of
+  the URL you configured as `***`; the parameters the SDK adds to a proof
+  API request stay readable. A key in the URL path is kept.
 - Errors from viem, ethers, your wallet or your node reach you unchanged.
-  `sanitiseError(err)` returns a copy with every `token=` value replaced,
-  down the whole cause chain; it keeps a key in the path.
-  `serializeError(err)` from
+  `sanitiseError(err)` returns a copy with each `token` query parameter
+  value replaced, down the whole cause chain; it keeps a key in the path and
+  under any other parameter name. `serializeError(err)` from
   [`@polygonlabs/verror`](https://www.npmjs.com/package/@polygonlabs/verror)
-  1.2.0 or later reduces every URL in a viem, ethers v6 or ethers v5 RPC
-  request error to its origin, which also removes a key in the path, and
-  leaves out request headers and credential-bearing response headers.
-- Not removed: a key in the path of an error `serializeError` does not
-  recognise, and a credential in a response header that ethers v5 writes
-  into its message.
+  1.2.0 or later reduces every `http://` and `https://` URL in a viem,
+  ethers v6 or ethers v5 RPC request error to its origin, which also removes
+  a key in the path, and leaves out request headers and credential-named
+  response headers.
+- Not removed: a key in the path or under another parameter name in an error
+  `serializeError` does not act on; a key in a `ws://` or `wss://` URL in a
+  viem error's message and `metaMessages`; a credential in a response header
+  that ethers v5 writes into its message (it stays in the serialised
+  `message` and `shortMessage`); and one in a response header whose name
+  does not mark it as a credential.
 
 Send the key in a request header when your provider accepts one: viem and
 ethers do not write request headers into their error messages or into the
