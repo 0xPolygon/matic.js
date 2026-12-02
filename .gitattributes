@@ -3,3 +3,13 @@
 # Collapsed by default in GitHub diffs; drift-gated by the codegen-drift-check
 # workflow.
 packages/maticjs/src/abi/** linguist-generated=true
+
+# The API reference pages, generated from the package source by
+# packages/maticjs/docs-build/build.sh (pnpm run docs:build) and drift-gated by
+# docs:check. The hand-written guide pages under docs/reference/tools/matic-js/start/,
+# reference-overview.mdx and errors.mdx are not generated.
+packages/maticjs/docs/reference/docs.json linguist-generated=true
+packages/maticjs/docs/reference/snippets/** linguist-generated=true
+packages/maticjs/docs/reference/tools/matic-js/reference/** linguist-generated=true
+packages/maticjs/docs/reference/tools/matic-js/errors/** linguist-generated=true
+packages/maticjs/examples/generated/** linguist-generated=true

@@ -11,3 +11,9 @@ packages/maticjs/src/abi/
 # Verbatim third-party source (see packages/maticjs/THIRD_PARTY_NOTICES.md):
 # must stay byte-identical to upstream, so it is never reformatted.
 packages/maticjs/src/vendor/
+
+# Generated API reference and the example file it generates: regenerate via
+# `pnpm --filter @polygonlabs/maticjs run docs:build`. The docs:check gate compares the
+# generator's raw output against these files, so Prettier must not reformat them.
+packages/maticjs/docs/reference/
+packages/maticjs/examples/generated/

@@ -72,11 +72,14 @@
     "build": "tsup && node scripts/fix-dts-specifiers.mjs",
     "clean": "rimraf dist",
     "codegen": "node scripts/generate-abis.ts",
-    "codegen-drift-check": "pnpm run codegen && git diff --exit-code -- src/abi",
+    "codegen-drift-check": "pnpm run codegen && git diff --exit-code -- src/abi && pnpm run docs:check",
     "prepublishOnly": "pnpm run build",
     "typecheck": "tsc --noEmit",
     "typecheck:examples": "tsc -p examples/tsconfig.json && tsc -p examples/ethers-v5/tsconfig.json",
     "examples:run": "vitest run --config examples/vitest.config.ts",
+    "docs:build": "sh docs-build/build.sh",
+    "docs:check": "sh docs-build/check.sh",
+    "docs:check-served": "node docs-build/checks/check-served.mjs",
     "test": "vitest run",
     "test:pack": "node scripts/pack-smoke.mjs && node scripts/check-builtin-adapter-registry.mjs",
     "check:contract-calls": "node scripts/check-contract-calls.mjs",
@@ -172,6 +175,7 @@
     "ethers-v5": "npm:ethers@^5.8.0",
     "rimraf": "^5.0.0",
     "tsup": "8.3.0",
+    "typedoc": "^0.28.20",
     "typescript": "^5.9.3",
     "vitest": "^3.0.0"
   }

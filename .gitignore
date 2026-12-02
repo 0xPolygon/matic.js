@@ -22,3 +22,6 @@ config.json
 docs
 !packages/maticjs/docs/
 tmp/
+packages/maticjs/docs-build/out/
+packages/maticjs/.as-built/
+packages/maticjs/.as-served/
