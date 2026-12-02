@@ -87,8 +87,10 @@ they write, so a page or snippet the source stops producing does not stay behind
 
 ## The checks
 
-Every failure has the shape `Failure { file, rule, message }` (`lib/report.ts`) and prints
-as `file: [rule] message`. Any failure gives the step, and the build, a nonzero exit code.
+Every step except `reference-pages` reports a failure as `Failure { file, rule, message }`
+(`lib/report.ts`), printed as `file: [rule] message`. The `reference-pages` step reports the
+renderer's problems as `page: message` lines, with no rule, after a count (`N problems:`).
+Any failure gives the step, and the build, a nonzero exit code.
 
 ### Build steps
 
@@ -97,7 +99,7 @@ as `file: [rule] message`. Any failure gives the step, and the build, a nonzero 
 | `examples-compile`                                                                                      | An example file that does not type-check against the package source.                                                                                                                                                                                                                                   | An example a reader copies that does not compile.                                                                                    | Whether the example does the right thing when run.                                                                                                                                |
 | `advanced-use` (`maticjs/checks/advanced-use.ts`)                                                       | An example whose first comment is not marked "Advanced:" that calls a member the layout files under a collapsed Advanced group.                                                                                                                                                                        | An everyday example that leads the reader into an Advanced group, introduced as one most applications never call.                    | Calls in prose; only the example programs are read.                                                                                                                               |
 | `built-pages` (`maticjs/checks/built-pages.ts`)                                                         | A block titled `examples/<file>` that is not that file word for word; a program block (a file title or an import) that does not compile on its own, exactly as the page holds it; an untitled TypeScript block that is not a signature; a JSON sample that does not parse; any rule of the next table. | A code block that does not compile as shown, or that has drifted from the example it claims to be.                                   | What the docs platform does to the MDX when it renders it; that is `docs:check-served`.                                                                                           |
-| `hash-origin` (`maticjs/checks/hash-origin.ts`)                                                         | A transaction hash passed to an SDK method that the code block does not show coming from a receipt's `transactionHash`; `x.hash` is never accepted. In prose and source comments, a call written as `method(hash)` or `method(tx.hash)`.                                                               | A transaction hash taken from the write result and not the receipt. After a re-send with a higher fee the first hash is never mined. | Methods with no parameter or field named for a hash (the list is read from the declarations), and the methods of `Adapter`, which a reader does not call.                         |
+| `hash-origin` (`maticjs/checks/hash-origin.ts`)                                                         | A transaction hash passed to an SDK method that the code block does not show coming from a receipt's `transactionHash`; `x.hash` is never accepted. In prose and in the doc comments (`/** */`) of the source, a call written as `method(hash)` or `method(tx.hash)`.                                  | A transaction hash taken from the write result and not the receipt. After a re-send with a higher fee the first hash is never mined. | Methods with no parameter or field named for a hash (the list is read from the declarations), and the methods of `Adapter`, which a reader does not call.                         |
 | `hash-parameters` (`maticjs/checks/hash-params.ts`)                                                     | A parameter or field whose name holds "hash" with a description that names no receipt; a parameter listed in `origin-required.json` whose description lacks the words that name the call it comes from; a listed name the reference does not have.                                                     | A parameter description that leaves the reader to guess where a value comes from.                                                    | Parameters missing from `origin-required.json`: which values need an origin is a judgement.                                                                                       |
 | `error-sentences` (`maticjs/checks/error-sentences.ts`, table in `error-table.ts`)                      | A sentence that says a call gives an error and names an SDK error class, where the class is not the method's operation error, or is a condition error not stated as a cause.                                                                                                                           | A sentence that names the wrong error for a call.                                                                                    | Sentences with no word of giving an error, or no SDK error class name; the class comments of `src/errors.ts` and the error pages made from them, which describe the error itself. |
 | `option-sentences` (`maticjs/checks/option-sentences.ts`, `option-families.ts`, `options-by-method.ts`) | A statement about which `TxOptions` fields a method or a family of methods uses that differs from what the code does with its options; a sending method whose options parameter does not state it; an options sentence no rule covers; a method whose options go somewhere the analysis cannot follow. | A sentence that names options a method does not use, or leaves out ones it does.                                                     | Sentences with none of the trigger words (options, overrides, a `TxOptions` field together with a word of use).                                                                   |
@@ -136,6 +138,10 @@ every page, one named rule each, so a test can run one rule alone.
 Use the Node version in the repository's `.nvmrc`; the tool is TypeScript that Node runs
 as it is. Run every command from `packages/maticjs` after `pnpm install --frozen-lockfile`
 at the repository root.
+
+The tool is written to run unchanged on macOS, Linux and Windows: it starts every program
+without a shell, builds every path with `paths.ts`, and expects LF line endings. CI runs it
+on Linux only.
 
 ```sh
 pnpm run docs:build          # every step; writes the pages
@@ -264,5 +270,5 @@ relative path and resolve packages from its `node_modules`.
 ## What does not ship
 
 The npm package publishes only the files listed under `files` in `package.json`: the
-built `dist/`, the changelog, the upgrade guide and the third-party notices. This tool, `out/`, the work directories, the
+built `dist/`, the changelog, the upgrade guide and the third-party notices, plus the README, LICENSE and `package.json`, which npm always includes. This tool, `out/`, the work directories, the
 generated pages and the examples stay in the repository.
