@@ -2,6 +2,7 @@
 // program exactly as given on every platform. A nonzero exit is a result, not an exception:
 // the caller decides what a failure means and how to report it.
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 export type ExecResult = {
   exitCode: number | null;
@@ -71,3 +72,21 @@ export const runGit = ({
   cwd: string;
   output?: ExecOutput;
 }): Promise<ExecResult> => run({ command: 'git', args, cwd, output });
+
+// A step that has been converted to TypeScript starts its entry; until then it starts the
+// script it replaces, with the arguments that script takes. One function holds that choice,
+// so the pipeline lists each step once.
+export const runEntryOrLegacy = ({
+  entry,
+  legacy,
+  cwd,
+  output = 'inherit'
+}: {
+  entry?: { script: string; args?: readonly string[] };
+  legacy: { script: string; args: readonly string[] };
+  cwd: string;
+  output?: ExecOutput;
+}): Promise<ExecResult> => {
+  const chosen = entry !== undefined && existsSync(entry.script) ? entry : legacy;
+  return runNode({ script: chosen.script, args: chosen.args ?? [], cwd, output });
+};
