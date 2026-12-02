@@ -330,7 +330,8 @@ class Renderer {
         { text: '{ ' },
         ...decl.children.flatMap((c, i) => [
           { text: (i > 0 ? '; ' : '') + c.name + ': ' },
-          ...this.tokens(c.type)
+          // A method member has signatures and no type: print it as its signature.
+          ...(c.type === undefined && c.signatures ? this.reflection(c) : this.tokens(c.type))
         ]),
         { text: ' }' }
       ];

@@ -210,21 +210,21 @@ export interface TokenHandleFactory {
    * @param addr - The token's contract address on this chain, 0x-prefixed.
    * @returns An `ERC20` handle for balances, approvals, deposits, withdrawals and transfers.
    */
-  erc20: (addr: Hex) => ERC20;
+  erc20(addr: Hex): ERC20;
   /**
    * Creates a handle for an ERC-721 (NFT) collection on this chain.
    *
    * @param addr - The collection's contract address on this chain, 0x-prefixed.
    * @returns An `ERC721` handle for approvals, deposits, withdrawals and transfers.
    */
-  erc721: (addr: Hex) => ERC721;
+  erc721(addr: Hex): ERC721;
   /**
    * Creates a handle for an ERC-1155 multi-token contract on this chain.
    *
    * @param addr - The token's contract address on this chain, 0x-prefixed.
    * @returns An `ERC1155` handle for balances, approvals, deposits, withdrawals and transfers.
    */
-  erc1155: (addr: Hex) => ERC1155;
+  erc1155(addr: Hex): ERC1155;
 }
 
 /**

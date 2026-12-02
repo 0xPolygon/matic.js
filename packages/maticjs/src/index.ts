@@ -43,7 +43,7 @@
  *
  * No `export default`. Every export is named so consumers' tree-shakers
  * see exactly what they pull in.
- 
+ *
  * @module PoS bridge
  */
 

@@ -2,9 +2,8 @@
  * Public configuration types for `@polygonlabs/maticjs`.
  *
  * This module is the canonical surface consumers import from. Everything
- * here is
- * re-exported from the module that declares it, so consumers never have
- * to know which file a type lives in.
+ * here is re-exported from the module that declares it, so consumers never
+ * have to know which file a type lives in.
  *
  * The matching value-side surface (the `POSClient` class, helpers,
  * errors) is exported from `index.ts`. Types belong here so type-only
@@ -32,9 +31,8 @@ export type { Network, NetworkAddresses } from './networks.js';
 export type { Logger } from './logger.js';
 
 // Per-call transaction overrides (gas limit, nonce, fee caps, sender).
-// `TxOptions` is the public alias; `ContractCallerOptions` is the
-// internal name and is re-exported under the new name to give the
-// public surface a consumer-facing identity.
+// `TxOptions` is declared in the contract caller, which keeps
+// `ContractCallerOptions` as an alias of it for its own code.
 export type { TxOptions } from './internal/contract-caller.js';
 
 // Top-level config for `POSClient.init`, declared beside the class that takes it.

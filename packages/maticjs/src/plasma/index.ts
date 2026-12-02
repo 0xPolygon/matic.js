@@ -9,7 +9,7 @@
  * re-exported here, so this entry's surface stays the client.
  * Token handles are exported as a type only: instances come from
  * `PlasmaClient.init`, which wires the address index and the two adapters.
- 
+ *
  * @module Plasma bridge
  */
 

@@ -205,7 +205,7 @@ export interface PlasmaTokenHandleFactory<Token> {
    * @param addr - 0x-prefixed address of the token contract on this chain.
    * @returns The token handle whose methods run the deposit and withdrawal steps for that token.
    */
-  erc20: (addr: Hex) => Token;
+  erc20(addr: Hex): Token;
 }
 
 /**
