@@ -1,0 +1,210 @@
+{
+ "$schema": "https://mintlify.com/docs.json",
+ "theme": "aspen",
+ "name": "Matic.js",
+ "colors": {
+  "primary": "#670DE5"
+ },
+ "navigation": {
+  "tabs": [
+   {
+    "tab": "Docs",
+    "groups": [
+     {
+      "group": "Matic.js",
+      "pages": [
+       "tools/matic-js/reference-overview",
+       {
+        "group": "Start here",
+        "pages": [
+         "tools/matic-js/start/pos-client",
+         "tools/matic-js/start/plasma-client",
+         "tools/matic-js/start/staking-client",
+         "tools/matic-js/start/send-safely"
+        ],
+        "expanded": true
+       }
+      ]
+     },
+     {
+      "group": "API reference",
+      "pages": [
+       {
+        "group": "PoS bridge",
+        "expanded": true,
+        "pages": [
+         {
+          "group": "Client",
+          "expanded": true,
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/classes/POSClient",
+           "tools/matic-js/reference/PoS-bridge/interfaces/POSClientConfig"
+          ]
+         },
+         {
+          "group": "Tokens",
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/interfaces/ERC20",
+           "tools/matic-js/reference/PoS-bridge/interfaces/ERC721",
+           "tools/matic-js/reference/PoS-bridge/interfaces/ERC1155",
+           "tools/matic-js/reference/PoS-bridge/interfaces/POSERC1155DepositBatchParam",
+           "tools/matic-js/reference/PoS-bridge/interfaces/POSERC1155DepositParam",
+           "tools/matic-js/reference/PoS-bridge/interfaces/POSERC1155TransferParam"
+          ]
+         },
+         {
+          "group": "Transactions",
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/interfaces/TxResult",
+           "tools/matic-js/reference/PoS-bridge/interfaces/TxOptions",
+           "tools/matic-js/reference/PoS-bridge/interfaces/PreparedTx",
+           "tools/matic-js/reference/PoS-bridge/interfaces/Receipt",
+           "tools/matic-js/reference/PoS-bridge/interfaces/ReceiptLog"
+          ]
+         },
+         {
+          "group": "Bridge status",
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/types/DepositStatus",
+           "tools/matic-js/reference/PoS-bridge/types/WithdrawStatus",
+           "tools/matic-js/reference/PoS-bridge/types/CheckpointStatus"
+          ]
+         },
+         {
+          "group": "Logging",
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/functions/sanitiseError",
+           "tools/matic-js/reference/PoS-bridge/interfaces/Logger"
+          ]
+         },
+         {
+          "group": "Advanced",
+          "pages": [
+           "tools/matic-js/reference/PoS-bridge/interfaces/NetworkAddresses",
+           "tools/matic-js/reference/PoS-bridge/interfaces/RootChain",
+           "tools/matic-js/reference/PoS-bridge/interfaces/RootChainManager",
+           "tools/matic-js/reference/PoS-bridge/variables/LogEventSignature",
+           "tools/matic-js/reference/PoS-bridge/interfaces/Adapter",
+           "tools/matic-js/reference/PoS-bridge/interfaces/ReadRequest",
+           "tools/matic-js/reference/PoS-bridge/interfaces/WriteRequest"
+          ]
+         }
+        ]
+       },
+       {
+        "group": "Plasma bridge",
+        "pages": [
+         {
+          "group": "Client",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaClientConfig"
+          ]
+         },
+         {
+          "group": "Tokens",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaParentERC20",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaChildERC20"
+          ]
+         },
+         {
+          "group": "Status",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/types/PlasmaWithdrawStatus",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaWithdrawStatusParams"
+          ]
+         },
+         {
+          "group": "Advanced",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaAddresses",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/ProcessExitsParams"
+          ]
+         }
+        ]
+       },
+       {
+        "group": "Staking",
+        "pages": [
+         {
+          "group": "Client",
+          "pages": [
+           "tools/matic-js/reference/Staking/classes/StakingClient",
+           "tools/matic-js/reference/Staking/interfaces/StakingClientConfig",
+           "tools/matic-js/reference/Staking/interfaces/StakingAddresses"
+          ]
+         },
+         {
+          "group": "Contracts",
+          "pages": [
+           "tools/matic-js/reference/Staking/interfaces/ValidatorShare",
+           "tools/matic-js/reference/Staking/interfaces/StakingToken",
+           "tools/matic-js/reference/Staking/interfaces/StakeManager"
+          ]
+         },
+         {
+          "group": "Results",
+          "pages": [
+           "tools/matic-js/reference/Staking/interfaces/DelegatorStake",
+           "tools/matic-js/reference/Staking/interfaces/Unbond",
+           "tools/matic-js/reference/Staking/interfaces/ValidatorInfo"
+          ]
+         },
+         {
+          "group": "Parameters",
+          "pages": [
+           "tools/matic-js/reference/Staking/interfaces/ClaimUndelegatedParams",
+           "tools/matic-js/reference/Staking/interfaces/DelegateParams",
+           "tools/matic-js/reference/Staking/interfaces/DelegateWithPermitParams",
+           "tools/matic-js/reference/Staking/interfaces/MigrateDelegationParams",
+           "tools/matic-js/reference/Staking/interfaces/PreparePermitParams",
+           "tools/matic-js/reference/Staking/interfaces/RestakeParams",
+           "tools/matic-js/reference/Staking/interfaces/StakeForParams",
+           "tools/matic-js/reference/Staking/interfaces/TopUpHeimdallFeeParams",
+           "tools/matic-js/reference/Staking/interfaces/UndelegateParams",
+           "tools/matic-js/reference/Staking/interfaces/UpdateCommissionRateParams",
+           "tools/matic-js/reference/Staking/interfaces/UpdateSignerParams",
+           "tools/matic-js/reference/Staking/interfaces/ValidatorIdParams"
+          ]
+         },
+         {
+          "group": "Permit (EIP-2612)",
+          "pages": [
+           "tools/matic-js/reference/Staking/functions/splitSignature",
+           "tools/matic-js/reference/Staking/interfaces/PermitMessage",
+           "tools/matic-js/reference/Staking/interfaces/PermitSignature",
+           "tools/matic-js/reference/Staking/interfaces/PermitTypedData"
+          ]
+         }
+        ]
+       },
+       {
+        "group": "viem adapter",
+        "pages": [
+         "tools/matic-js/reference/viem-adapter/functions/viemAdapter",
+         "tools/matic-js/reference/viem-adapter/interfaces/ViemAdapterConfig"
+        ]
+       },
+       {
+        "group": "ethers v6 adapter",
+        "pages": [
+         "tools/matic-js/reference/ethers-v6-adapter/functions/ethersV6Adapter",
+         "tools/matic-js/reference/ethers-v6-adapter/interfaces/EthersV6AdapterConfig"
+        ]
+       },
+       {
+        "group": "ethers v5 adapter",
+        "pages": [
+         "tools/matic-js/reference/ethers-v5-adapter/functions/ethersV5Adapter",
+         "tools/matic-js/reference/ethers-v5-adapter/interfaces/EthersV5AdapterConfig"
+        ]
+       },
+       "tools/matic-js/errors"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,42 @@
+---
+title: Use the Plasma client
+description: Create a PlasmaClient and follow a withdrawal over the Plasma bridge.
+---
+
+import Client from '/snippets/matic-js/examples/plasma-client.mdx';
+import Withdraw from '/snippets/matic-js/examples/plasma-withdraw.mdx';
+import ExitPeriod from '/snippets/matic-js/examples/plasma-exit-period.mdx';
+
+[`PlasmaClient`](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient) moves ERC-20 tokens between Ethereum and Polygon over the Plasma bridge. It has its own import path, `@polygonlabs/maticjs/plasma`, and takes the same two adapters as `POSClient`.
+
+Every code block on this page is one whole file from the package's `examples/` directory, named above the block, and a complete program.
+
+## Create the client
+
+<Client />
+
+## Withdraw
+
+Token operations are on handles: `plasma.parent.erc20(address)` for the token on Ethereum ([`PlasmaParentERC20`](/tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaParentERC20)) and `plasma.child.erc20(address)` for the token on Polygon ([`PlasmaChildERC20`](/tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaChildERC20)). A withdrawal has three transactions, with a wait before the second and before the third:
+
+1. A burn on Polygon.
+2. A confirm on Ethereum. The burn can only be proved once a checkpoint covers it. Polygon's [documentation](https://docs.polygon.technology/pos/how-to/bridging/ethereum-polygon/matic-to-ethereum/) says: "Checkpoints are submitted to Ethereum roughly every 30 minutes." This SDK promises no time; the status tells you when the burn is covered.
+3. A payout on Ethereum, once the exit's waiting period has ended. The period comes from a setting of the bridge's WithdrawManager contract, `HALF_EXIT_PERIOD`, in seconds: an exit can be paid out at the later of the checkpoint's time plus twice that value and your confirm's time plus that value. The contract's owner can change the setting, so this page gives no figure. The status tells you when the period has ended; to know its length, read the value from the contract as the last example on this page does.
+
+Because of the waits, a program does one step per run and keeps the hash of the burn and of the confirm between runs. The example below prints each hash as `BURN_TX_HASH=…` and `CONFIRM_TX_HASH=…`, taken from the receipt, and reads both back from the environment.
+
+Set `CONFIRM_TX_HASH` on every run after the confirm was sent. The status can only see your confirm when you pass its hash; without it the status answers `'not-confirmed'` whether or not a confirm exists, and a second confirm sent while the first is pending is refused by the contract when it is mined, after its gas is spent. For that reason the example sends the confirm only when you run it with `SEND_CONFIRM=yes`, and prints the confirm's hash as soon as it is sent: if the wait for it then fails (with viem it stops after three minutes), set `CONFIRM_TX_HASH` to that printed hash and run again without `SEND_CONFIRM`. Use `SEND_CONFIRM=yes` for that one run only and do not leave it set. If it is still set on a later run and `CONFIRM_TX_HASH` is not, the example tries to confirm again.
+
+Run the example again only when the transaction of the earlier run is mined: a run that starts while a confirm is pending can send a second one. On the runs after the burn, before the confirm or the payout, the example reads the account's transaction count on Ethereum and sends nothing while the node reports a pending transaction there, which stops a second send only when that node knows the pending transaction. The burn itself, on Polygon, has no such check: a run without `BURN_TX_HASH` burns again. If the pending transaction is never mined, replace it with a transaction of the same nonce and a higher fee, or cancel it the same way, from the wallet that holds the key, and run again when that one is mined. A second confirm, once the first is mined, is refused by the WithdrawManager contract, so the SDK's gas estimate fails: nothing is sent, and the error is your library's own, not an SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an `EstimateGasExecutionError`. The WithdrawManager contract's source ([`contracts/root/withdrawManager/WithdrawManager.sol`](https://github.com/0xPolygon/pos-contracts/blob/main/contracts/root/withdrawManager/WithdrawManager.sol) in the 0xPolygon/pos-contracts repository, function `_addExitToQueue`) refuses a confirm for a burn that already has an exit, with `EXIT_ALREADY_EXISTS` or `KNOWN_EXIT`. If the wait for the burn fails, the example has printed the burn's hash as `burn sent:`; look that transaction up and, once it is mined, set `BURN_TX_HASH` to the mined transaction's hash.
+
+[Send safely](/tools/matic-js/start/send-safely) describes the version that keeps these hashes in files.
+
+<Withdraw />
+
+`completeWithdraw` pays out every exit of that token whose waiting period has ended, not only yours, so its gas cost grows with the queue: the SDK sets the gas limit to the node's estimate plus 350,000 gas for each queued exit, and never more than 16,000,000. See [`PlasmaWithdrawStatus`](/tools/matic-js/reference/Plasma-bridge/types/PlasmaWithdrawStatus) for every status. When a call fails, see [Errors](/tools/matic-js/errors).
+
+## Read the waiting period
+
+This reads `HALF_EXIT_PERIOD` from the contract. It needs no wallet.
+
+<ExitPeriod />

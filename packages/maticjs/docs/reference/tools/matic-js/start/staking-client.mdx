@@ -1,0 +1,29 @@
+---
+title: Use the staking client
+description: Create a StakingClient, read staking state, and delegate POL to a validator.
+---
+
+import Read from '/snippets/matic-js/examples/staking-read.mdx';
+import Delegate from '/snippets/matic-js/examples/staking-delegate.mdx';
+
+[`StakingClient`](/tools/matic-js/reference/Staking/classes/StakingClient) calls the Polygon PoS staking contracts. They are on Ethereum, so the client takes one adapter, `parent`. It has its own import path, `@polygonlabs/maticjs/staking`.
+
+Every code block on this page is one whole file from the package's `examples/` directory, named above the block, and a complete program.
+
+## Read staking state
+
+Reading needs no wallet.
+
+<Read />
+
+## Delegate POL to a validator
+
+Sending transactions needs an adapter with a wallet.
+
+The client gives you a handle per contract: `staking.pol` and `staking.matic` for the tokens ([`StakingToken`](/tools/matic-js/reference/Staking/interfaces/StakingToken)), `staking.stakeManager` for validators and protocol reads ([`StakeManager`](/tools/matic-js/reference/Staking/interfaces/StakeManager)), and `staking.validatorShare(address)` for delegating to one validator ([`ValidatorShare`](/tools/matic-js/reference/Staking/interfaces/ValidatorShare)). Approve the stake manager to spend your POL, then delegate through the validator's share contract, whose address you look up by validator id.
+
+A delegation buys shares of the validator at its exchange rate. `minSharesToMint` is the fewest shares you accept for your POL: the transaction reverts if you would get fewer. The example works that number out from the rate and accepts up to 1% fewer. `0n` would accept any number, which gives no protection if the rate moves before your transaction is mined.
+
+<Delegate />
+
+When a call fails, see [Errors](/tools/matic-js/errors).

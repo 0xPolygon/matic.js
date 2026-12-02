@@ -1,0 +1,68 @@
+---
+title: Send safely
+description: How to send a transaction once, and what to do when a send or a wait does not end the way the short examples assume.
+---
+
+import SendSafely from '/snippets/matic-js/examples/send-safely.mdx';
+
+The short examples in this reference send a transaction, wait for it and go on. That is the whole of the happy path, and it leaves out what a program that moves tokens must also handle: a run can stop at any point, a wait can end before the transaction is mined, and running the program again must not send the same deposit or burn a second time. This page gives the rules, says what each case means, and then shows one complete program that follows them.
+
+## Three rules
+
+1. **Record a transaction before you wait for it.** A write method returns a [`TxResult`](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult) as soon as the transaction is sent. Save its `hash` then, somewhere that outlives the program: until there is a receipt it is the only way to find the transaction again.
+2. **Do not send again while a recorded transaction may still be mined.** Look it up first. A transaction is final only when it has a receipt, or when the account's transaction list shows that it will never be mined.
+3. **For every later call, use `transactionHash` of the receipt.** Once `confirmed()` resolves, replace the saved hash with the receipt's. A transaction re-sent with a higher fee is mined under a new hash, and the first hash is never mined.
+
+## What can happen
+
+| What happens | How you see it | What it means | What to do |
+| --- | --- | --- | --- |
+| The send fails, and it is certain that nothing went out | The write method rejects and returns no `TxResult`. The error is one of: an error of this SDK ([`isMaticjsError(err)`](/tools/matic-js/errors#ismaticjserror-and-rootcause) is `true`); a contract read or gas estimate that the node refused, because the call would revert or because the node answered with an internal error (with viem the error's chain holds a `CallExecutionError` or an `EstimateGasExecutionError` in both cases); a request that the user rejected in the wallet, when it was the only send request the wallet was given. All of these come before the transaction is signed. | Nothing was sent. | Fix the cause and send again. There is nothing to look up. |
+| The send fails in any other way | The write method rejects with another error of your library: the node or the wallet answered the send itself with an error, or gave no answer. A node that refuses the transaction at the send is in this row. So is every answer with the code 4001 (viem's `UserRejectedRequestError`) that is not the wallet's answer to the only send request: viem makes that error from any 4001, also one from a node, and with a wallet it asks a second time (`wallet_sendTransaction`) when `eth_sendTransaction` was answered with an invalid-input, invalid-params or method-not-found or not-supported error, so a rejection of the second request says nothing about the first. So is viem's `ContractFunctionRevertedError` when its chain also holds a `TransactionExecutionError`: viem builds it from an internal error (code -32603) that a node gave to the send. | A transaction may have gone out: the answer to a send can be lost, or be an error, while the node took the transaction. | Look at the account in a block explorer before you send again. If this transaction is pending or mined, record its hash and follow it. Send again only if it is not there. When the error names a refusal by the node, such as insufficient funds, you will find none. |
+| The program stops while it is sending | Your record shows that a send was started and holds no hash. | The same as the row above. | The same as the row above. |
+| The wait ends early | `confirmed()` rejects with an error that is not about the transaction. With viem that is `WaitForTransactionReceiptTimeoutError` after three minutes; with any library it can be a network error. The ethers adapters set no time limit. | The transaction may still be mined. | Do not send again. Call `confirmed()` again, or look the transaction up later by the recorded hash. |
+| The transaction is mined and reverted | `confirmed()` rejects: with viem the cause is [`TransactionRevertedError`](/tools/matic-js/errors/TransactionRevertedError), with ethers it is ethers' `CALL_EXCEPTION`. Looked up later, its receipt has the status `'reverted'`. | It is final and it did nothing. | Remove the record, find out why it reverted, and send a new one. If you pass the hash of a reverted deposit or burn to a status read, the read rejects: see [Errors](/tools/matic-js/errors#what-to-do-about-common-failures). |
+| The transaction is re-sent with a higher fee (a wallet's "speed up") | While you wait: `confirmed()` resolves with a receipt whose `transactionHash` differs from `hash`. While nothing waits: the recorded hash is never mined, and the account's transaction list shows the mined transaction under another hash. | The transaction happened, under the new hash. | Record the new hash and go on with it. Do not send again. |
+| Another transaction takes its place (a wallet's "cancel", or any transaction with the same nonce) | While you wait: `confirmed()` rejects, with viem with the cause [`TransactionReplacedError`](/tools/matic-js/errors/TransactionReplacedError), with ethers with `TRANSACTION_REPLACED`. While nothing waits: the recorded hash is never mined. | It is final: this transaction will never be mined. | Remove the record. Send again if the action is still wanted. |
+| The transaction is dropped | The recorded hash has no receipt, and after a while the node and the block explorer stop listing it as pending. | It was never mined. Nothing reports this to the program. | Check the account in a block explorer. If no transaction is pending or mined for it, remove the record and send again. |
+
+Where a lack of funds shows up depends on the adapter and the account. The gas estimate the SDK asks for carries the call, the sender and the value, and no fee fields, whatever fee options you give the call. With the viem adapter and a private-key account, as in the program below, viem itself adds fee fields to that estimate, so a node that checks the balance during the estimate answers there: the first row, nothing sent. With the viem adapter and a wallet's account, and with the ethers adapters, nothing adds them, so a balance too low for the fee is answered at the send, by the wallet or the node: the second row.
+
+## A program that follows the rules
+
+The whole of `examples/send-safely.ts`: a deposit of an ERC-20 token, with its approval and, if Polygon could not deliver the deposit, its replay. Every transaction goes through one function, `sendOnce`, which keeps a file per transaction. It uses viem; the test for "it is certain that nothing went out", `nothingWasSent`, names viem's error classes and answers `false` for every error it does not know. It does not count a wallet rejection, because the program signs with a private key and no wallet is asked; in a browser the rejection counts only when one send request was made, and the browser withdrawal on [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter) counts them.
+
+What the file of a transaction holds, and what a run does when it finds it:
+
+| The file | What it means | What the run does |
+| --- | --- | --- |
+| does not exist | Nothing was sent. | Writes the word `sending`, sends, writes the hash, waits, writes the receipt's hash. |
+| holds the word `sending` | An earlier run stopped while sending, or its send failed in a way that leaves it unknown whether a transaction went out. | Stops and tells you to look at the account in a block explorer. If the account sent this call and it is pending or mined, write that transaction's hash into the file. If it did not, delete the file. |
+| holds a hash with no receipt | The transaction is pending, or it will never be mined under this hash. | Stops. Run again later. If it stays so, look in a block explorer at what the account did with this transaction's nonce. The same call mined under another hash (a re-send with a higher fee): write that hash into the file. Another transaction mined with that nonce (a cancel, or anything else): this one will never be mined, so delete the file, and do not write the other transaction's hash into it. Nothing pending and nothing mined with that nonce: it was dropped, so delete the file. |
+| holds a hash whose receipt says `'reverted'` | The transaction did nothing. | Deletes the file and stops. The next run sends again. |
+| holds a hash whose receipt says `'success'` | The transaction is mined. | Goes on from that hash and sends nothing. |
+
+A send that certainly put nothing out (the first row of the table above) deletes the file again, so the next run starts clean. Every other failed send leaves the word `sending` in the file. The files of a finished deposit are deleted at the end; from then on a run starts a new deposit.
+
+<SendSafely />
+
+## Plasma withdrawals and staking
+
+The program above sends a deposit, but `sendOnce` does not depend on what is sent: it takes a file name, the viem public client of the chain the transaction is on, and a function that calls one write method. The same three rules hold for every transaction this SDK sends.
+
+A Plasma withdrawal is three transactions: the burn on Polygon (`startWithdraw`), the confirm on Ethereum (`confirmWithdraw`) and the payout on Ethereum (`completeWithdraw`). Give each its own record, for example `sendOnce('plasma-confirm-tx-hash.txt', ethereumClient, () => token.confirmWithdraw(burnTxHash))`. The confirm's record is the one a withdrawal cannot do without: `getWithdrawStatus` sees your confirm only when you pass its hash as `confirmTxHash`, and a second confirm for the same burn is refused by the contract. The WithdrawManager contract's source ([`contracts/root/withdrawManager/WithdrawManager.sol`](https://github.com/0xPolygon/pos-contracts/blob/main/contracts/root/withdrawManager/WithdrawManager.sol) in the 0xPolygon/pos-contracts repository, function `_addExitToQueue`) refuses a confirm for a burn that already has an exit, with `EXIT_ALREADY_EXISTS` or `KNOWN_EXIT`. The short example on [Use the Plasma client](/tools/matic-js/start/plasma-client) keeps the two hashes in environment variables instead of files.
+
+Staking has two transactions in a delegation: the approval of the stake manager and the delegation itself. A delegation that is sent twice delegates twice, so record it the same way: `sendOnce('delegation-tx-hash.txt', ethereumClient, () => validator.delegate({ amount, minSharesToMint }))`.
+
+## When a short example refuses to send, or its second send fails
+
+Three short examples are made to be run again from a saved hash: `deposit-replay.ts` and `withdraw-complete.ts` on [Bridge a token with the PoS client](/tools/matic-js/start/pos-client), and `plasma-withdraw.ts` on [Use the Plasma client](/tools/matic-js/start/plasma-client). Each reads the account's transaction count before it sends (the replay on Polygon; the exit, the confirm and the payout on Ethereum) and sends nothing while the node reports a pending transaction there. The Plasma burn has no such check.
+
+- The example keeps saying that the account has a pending transaction. That transaction may be the earlier send, or any other transaction of the account. If the pending transaction is never mined, replace it with a transaction of the same nonce and a higher fee, or cancel it the same way, from the wallet that holds the key, and run again when that one is mined.
+- A second send fails at the gas estimate. The SDK estimates gas before it sends, unless you pass `gasLimit`. When the contract refuses the call, or the node answers the estimate with an internal error, the estimate fails and nothing is sent. The error is your library's own, and `isMaticjsError(err)` is `false`: with viem a `ContractFunctionExecutionError` whose chain holds an `EstimateGasExecutionError` and, when the node returns the reason, a `ContractFunctionRevertedError` with the contract's message. This is what a second Plasma confirm meets once the first is mined, and what a second replay meets while the deposit status still lags behind the first.
+
+## In a browser, and with ethers
+
+In a browser the record is kept in `localStorage` and the user's wallet shows what became of a transaction. The second example on [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter) is a withdrawal written that way.
+
+With ethers the rules and the table are the same. The errors differ: [Errors](/tools/matic-js/errors) lists, for each library, how a rejection, a call that would revert, a mined revert, a replacement and a network failure arrive.
