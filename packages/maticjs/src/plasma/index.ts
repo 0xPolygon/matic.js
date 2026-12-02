@@ -110,7 +110,7 @@ export type { CheckpointRangeInvalidReason, ExitNotStartedReason } from '../erro
 export type { PlasmaAddresses } from './addresses.js';
 export type {
   PlasmaClientConfig,
-  PlasmaTokenNamespace,
+  PlasmaTokenHandleFactory,
   ProcessExitsParams
 } from './plasma-client.js';
 export type {

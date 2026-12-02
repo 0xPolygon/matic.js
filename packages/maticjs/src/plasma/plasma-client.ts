@@ -137,8 +137,8 @@ export interface ProcessExitsParams {
   tokens: readonly Hex[];
 }
 
-/** Token handles for one chain; each call returns a fresh, cheap handle. */
-export interface PlasmaTokenNamespace<Token> {
+/** The type of `parent` and `child`: token handles for one chain; each call returns a fresh, cheap handle. */
+export interface PlasmaTokenHandleFactory<Token> {
   /** ERC-20 handle for the token at `addr` on this chain. */
   erc20(addr: Hex): Token;
 }
@@ -186,9 +186,9 @@ function burnReaderOver(exitProof: ExitProofBuilder): PlasmaBurnReader {
 
 export class PlasmaClient {
   /** Parent-chain (Ethereum) token handles. */
-  readonly parent: PlasmaTokenNamespace<PlasmaParentERC20>;
+  readonly parent: PlasmaTokenHandleFactory<PlasmaParentERC20>;
   /** Child-chain (Polygon) token handles. */
-  readonly child: PlasmaTokenNamespace<PlasmaChildERC20>;
+  readonly child: PlasmaTokenHandleFactory<PlasmaChildERC20>;
 
   private readonly resolveAddresses: () => Promise<PlasmaAddresses>;
   private readonly withdrawManager: PlasmaWithdrawManager;
@@ -197,8 +197,8 @@ export class PlasmaClient {
   ) => Promise<PlasmaWithdrawStatus>;
 
   private constructor(args: {
-    parent: PlasmaTokenNamespace<PlasmaParentERC20>;
-    child: PlasmaTokenNamespace<PlasmaChildERC20>;
+    parent: PlasmaTokenHandleFactory<PlasmaParentERC20>;
+    child: PlasmaTokenHandleFactory<PlasmaChildERC20>;
     resolveAddresses: () => Promise<PlasmaAddresses>;
     withdrawManager: PlasmaWithdrawManager;
     readStatus: (params: PlasmaWithdrawStatusParams) => Promise<PlasmaWithdrawStatus>;
