@@ -33,6 +33,7 @@ import {
   withOperation
 } from '../errors.js';
 import { ContractCaller } from '../internal/contract-caller.js';
+import { decodeIntegerArgument } from '../internal/decode.js';
 
 export interface ERC721Config {
   tokenAddress: Hex;
@@ -51,7 +52,7 @@ export interface ERC721Config {
 const MAX_BATCH_SIZE = 20;
 
 export class ERC721 {
-  private readonly caller: ContractCaller;
+  private readonly caller: ContractCaller<typeof ChildERC721ABI>;
   readonly tokenAddress: Hex;
   readonly isParent: boolean;
   private readonly bridge: POSBridgeHelpers;
@@ -89,7 +90,7 @@ export class ERC721 {
         method: 'balanceOf'
       },
       run: async () => {
-        const v = await this.caller.read<bigint | string>('balanceOf', [userAddress], options);
+        const v = await this.caller.read('balanceOf', [userAddress], options);
         return Number(v);
       }
     });
@@ -114,14 +115,12 @@ export class ERC721 {
         method: 'tokenOfOwnerByIndex',
         index
       },
-      run: async () => {
-        const v = await this.caller.read<bigint | string>(
+      run: () =>
+        this.caller.read(
           'tokenOfOwnerByIndex',
-          [userAddress, index],
+          [userAddress, decodeIntegerArgument({ value: index, field: 'index' })],
           options
-        );
-        return BigInt(v);
-      }
+        )
     });
   }
 
@@ -162,7 +161,7 @@ export class ERC721 {
       run: async () => {
         this.requireParent('isApproved');
         const [approved, predicate] = await Promise.all([
-          this.caller.read<string>('getApproved', [tokenId], options),
+          this.caller.read('getApproved', [tokenId], options),
           this.bridge.getPredicateAddress(this.tokenAddress)
         ]);
         return approved.toLowerCase() === predicate.toLowerCase();
@@ -183,7 +182,7 @@ export class ERC721 {
       run: async () => {
         this.requireParent('isApprovedAll');
         const predicate = await this.bridge.getPredicateAddress(this.tokenAddress);
-        return this.caller.read<boolean>('isApprovedForAll', [userAddress, predicate], options);
+        return this.caller.read('isApprovedForAll', [userAddress, predicate], options);
       }
     });
   }

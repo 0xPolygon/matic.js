@@ -89,7 +89,7 @@ export interface ERC20Config {
 // belong; ERC20 only owns ERC20-specific deposit shapes.
 
 export class ERC20 {
-  private readonly caller: ContractCaller;
+  private readonly caller: ContractCaller<typeof ChildERC20ABI>;
   readonly tokenAddress: Hex;
   readonly isParent: boolean;
   private readonly bridge: POSBridgeHelpers;
@@ -130,10 +130,7 @@ export class ERC20 {
         tokenAddress: this.tokenAddress,
         method: 'balanceOf'
       },
-      run: async () => {
-        const v = await this.caller.read<bigint | string>('balanceOf', [userAddress], options);
-        return BigInt(v);
-      }
+      run: () => this.caller.read('balanceOf', [userAddress], options)
     });
   }
 
@@ -169,12 +166,7 @@ export class ERC20 {
         }
         const spender =
           options.spenderAddress ?? (await this.bridge.getPredicateAddress(this.tokenAddress));
-        const v = await this.caller.read<bigint | string>(
-          'allowance',
-          [userAddress, spender],
-          options
-        );
-        return BigInt(v);
+        return this.caller.read('allowance', [userAddress, spender], options);
       }
     });
   }

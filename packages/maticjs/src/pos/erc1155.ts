@@ -70,7 +70,7 @@ export interface ERC1155Config {
 const EMPTY_BYTES = '0x' as const;
 
 export class ERC1155 {
-  private readonly caller: ContractCaller;
+  private readonly caller: ContractCaller<typeof ChildERC1155ABI>;
   readonly tokenAddress: Hex;
   readonly isParent: boolean;
   private readonly bridge: POSBridgeHelpers;
@@ -113,14 +113,7 @@ export class ERC1155 {
         tokenAddress: this.tokenAddress,
         method: 'balanceOf'
       },
-      run: async () => {
-        const v = await this.caller.read<bigint | string>(
-          'balanceOf',
-          [userAddress, tokenId],
-          options
-        );
-        return BigInt(v);
-      }
+      run: () => this.caller.read('balanceOf', [userAddress, tokenId], options)
     });
   }
 
@@ -137,7 +130,7 @@ export class ERC1155 {
       run: async () => {
         this.requireParent('isApprovedAll');
         const predicate = await this.bridge.getPredicateAddress(this.tokenAddress);
-        return this.caller.read<boolean>('isApprovedForAll', [userAddress, predicate], options);
+        return this.caller.read('isApprovedForAll', [userAddress, predicate], options);
       }
     });
   }
