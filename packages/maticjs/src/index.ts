@@ -184,10 +184,10 @@ export type {
 
 // Named types for every value POSClient hands out, so consumers can
 // annotate their own signatures (`function sweep(token: ERC20)`,
-// `const ns: TokenNamespace = pos.parent`) without resorting to
+// `const tokens: TokenHandleFactory = pos.parent`) without resorting to
 // `ReturnType<...>` gymnastics. Exported as types only — instances are
 // constructed exclusively through `POSClient.init`.
-export type { TokenNamespace } from './pos-client.js';
+export type { TokenHandleFactory, TokenNamespace } from './pos-client.js';
 export type { ERC20 } from './pos/erc20.js';
 export type { ERC721 } from './pos/erc721.js';
 export type {

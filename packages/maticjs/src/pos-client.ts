@@ -18,7 +18,7 @@
  * for token-specific work, plus `rootChainManager` for raw deposit /
  * exit calls.
  *
- * # Token-namespace lazy construction
+ * # Token handle lazy construction
  *
  * `parent.erc20(addr)` returns a fresh `ERC20` per call; we don't
  * cache. The `ContractCaller` inside is cheap to build (no I/O) and
@@ -83,7 +83,7 @@ const ETHER_ADDRESS = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE' as const;
  * (e.g. `ERC1155.approveAllForMintable`).
  *
  * No `isParent` field — every public method is unambiguous via the
- * `parent.*` / `child.*` namespaces.
+ * `parent.*` / `child.*` token handle factories.
  *
  * No `log: boolean` field — pass a real {@link Logger} to enable
  * logging; omit for the no-op default.
@@ -175,11 +175,11 @@ export interface POSClientConfig {
 }
 
 /**
- * Lazy factories for parent / child token wrappers. Constructing a
- * fresh wrapper per call is cheap; the wrapper holds a `ContractCaller`
- * pinned to the address you pass in.
+ * The type of `pos.parent` and `pos.child`: lazy factories for token
+ * handles on one chain. Constructing a fresh handle per call is cheap; the
+ * handle holds a `ContractCaller` pinned to the address you pass in.
  */
-export interface TokenNamespace {
+export interface TokenHandleFactory {
   /** ERC-20 wrapper for the supplied token address on this chain. */
   erc20(addr: Hex): ERC20;
   /** ERC-721 wrapper for the supplied token address on this chain. */
@@ -187,6 +187,12 @@ export interface TokenNamespace {
   /** ERC-1155 wrapper for the supplied token address on this chain. */
   erc1155(addr: Hex): ERC1155;
 }
+
+/**
+ * @deprecated Use {@link TokenHandleFactory}.
+ * @hidden
+ */
+export type TokenNamespace = TokenHandleFactory;
 
 /**
  * Top-level orchestrator. Construct via {@link POSClient.init}; the
@@ -200,9 +206,9 @@ export class POSClient {
   /** Parent-chain (Ethereum) `RootChain` handle. */
   readonly rootChain: RootChain;
   /** Parent-chain (Ethereum) token factories. */
-  readonly parent: TokenNamespace;
+  readonly parent: TokenHandleFactory;
   /** Child-chain (Polygon) token factories. */
-  readonly child: TokenNamespace;
+  readonly child: TokenHandleFactory;
 
   private readonly parentAdapter: Adapter;
   private readonly fetcher: AddressFetcher;
@@ -214,8 +220,8 @@ export class POSClient {
   private constructor(args: {
     rootChainManager: RootChainManager;
     rootChain: RootChain;
-    parent: TokenNamespace;
-    child: TokenNamespace;
+    parent: TokenHandleFactory;
+    child: TokenHandleFactory;
     parentAdapter: Adapter;
     fetcher: AddressFetcher;
     logger: Logger;
@@ -430,7 +436,7 @@ export class POSClient {
       proofConcurrency
     });
 
-    const parent: TokenNamespace = {
+    const parent: TokenHandleFactory = {
       erc20: (addr) =>
         new ERC20({
           tokenAddress: addr,
@@ -471,7 +477,7 @@ export class POSClient {
         })
     };
 
-    const child: TokenNamespace = {
+    const child: TokenHandleFactory = {
       erc20: (addr) =>
         new ERC20({
           tokenAddress: addr,
