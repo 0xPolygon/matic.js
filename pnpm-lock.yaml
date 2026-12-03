@@ -60,8 +60,8 @@ importers:
         specifier: workspace:*
         version: link:../maticjs
       '@polygonlabs/verror':
-        specifier: ^1.2.0
-        version: 1.2.0
+        specifier: ^1.2.1
+        version: 1.2.1
       '@t3-oss/env-core':
         specifier: ^0.13.10
         version: 0.13.11(typescript@5.9.3)(zod@4.6.7)
@@ -106,8 +106,8 @@ importers:
         specifier: 2.2.0
         version: 2.2.0
       '@polygonlabs/verror':
-        specifier: ^1.2.0
-        version: 1.2.0
+        specifier: ^1.2.1
+        version: 1.2.1
       ethers:
         specifier: ^5.6.0 || ^6.0.0
         version: 6.17.0
@@ -879,8 +879,8 @@ packages:
     resolution: {integrity: sha512-q+4jQ85zpUXlyjt+bxfI0o/ZZo7e+3RVIMflr58vZHR6IpG6pK3PgsXL9zWxlGpnHSuaaBZBf8Fe/h6h1vryzg==}
     engines: {node: '>=20'}
 
-  '@polygonlabs/verror@1.2.0':
-    resolution: {integrity: sha512-18DJVDTefFKyxhbJW/BtdCqLnU1go7np2vzWYHUHll9nP93OgTDxvenIQEVKOEJq4L/j0sFXb7f74biwht/ToQ==}
+  '@polygonlabs/verror@1.2.1':
+    resolution: {integrity: sha512-JGHcPdf44+Fru3t0XCjCLV+bXrelAidcrMrdWkX42xP/GlgqWFe41bN934QN3PX5468QU+FUkIHTz3TgQjg21Q==}
 
   '@rollup/rollup-android-arm-eabi@4.60.0':
     resolution: {integrity: sha512-WOhNW9K8bR3kf4zLxbfg6Pxu2ybOUbB2AjMDHSQx86LIF4rH4Ft7vmMwNt0loO0eonglSNy4cpD3MKXXKQu0/A==}
@@ -3973,7 +3973,7 @@ snapshots:
 
   '@polygonlabs/meta@1.1.1': {}
 
-  '@polygonlabs/verror@1.2.0': {}
+  '@polygonlabs/verror@1.2.1': {}
 
   '@rollup/rollup-android-arm-eabi@4.60.0':
     optional: true
