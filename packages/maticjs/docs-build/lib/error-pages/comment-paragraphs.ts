@@ -82,13 +82,13 @@ export const readClassComment = (text: string): ClassComment => {
 
 // A table cell: a pipe would end the cell and a line break would end the row.
 export const cell = (text: string): string =>
-  text.replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim();
+  text.replace(/[\\|]/g, '\\$&').replace(/\n+/g, ' ').trim();
 
 // Escapes the characters MDX would read as JSX or an expression, outside inline code.
 export const mdx = (text: string): string =>
   text
     .split(/(`[^`]*`)/)
-    .map((segment, i) => (i % 2 ? segment : segment.replace(/[{}<]/g, (m) => '\\' + m)))
+    .map((segment, i) => (i % 2 ? segment : segment.replace(/[\\{}<]/g, (m) => '\\' + m)))
     .join('');
 
 // Comment text as page prose: escaped for MDX, with every mention of another error class in

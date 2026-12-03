@@ -45,7 +45,7 @@ export const mdxSafe = (md: string): string => {
   );
   const esc = (s: string): string =>
     s
-      .replace(/([<{}])/g, '\\$1')
+      .replace(/([\\<{}])/g, '\\$1')
       .replace(/^(import|export)(?=\s|$)/gm, (w) => '&#' + w.charCodeAt(0) + ';' + w.slice(1));
   const prose = (text: string): string => {
     let out = '';

@@ -88,7 +88,9 @@ export const tokens = ({
       const v = type.value;
       if (v === null) return [{ text: 'null' }];
       if (typeof v === 'object') return [{ text: (v.negative ? '-' : '') + v.value + 'n' }];
-      return [{ text: typeof v === 'string' ? "'" + v.replace(/'/g, "\\'") + "'" : String(v) }];
+      return [
+        { text: typeof v === 'string' ? "'" + v.replace(/[\\']/g, '\\$&') + "'" : String(v) }
+      ];
     }
     case 'tuple':
       return [

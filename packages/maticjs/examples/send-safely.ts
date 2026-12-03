@@ -63,6 +63,16 @@ const nothingWasSent = (err: unknown): boolean =>
     err.walk((e) => e instanceof CallExecutionError || e instanceof EstimateGasExecutionError) !==
       null);
 
+// Reads the file in one step, so that it cannot be removed between a check and the read.
+const readIfPresent = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, 'utf8').trim();
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return undefined;
+    throw err;
+  }
+};
+
 // Sends a transaction once and returns the hash it was mined under. What was sent is
 // recorded in a file, and a run that finds the file never sends.
 // - Before the transaction is sent, the file gets the word "sending"; once it is sent,
@@ -87,8 +97,8 @@ async function sendOnce(
     'Look at the account in a block explorer. If this transaction is pending there, or ' +
     `was mined (after a re-send with a higher fee: under another hash), write its hash into ${file}. ` +
     `If it was cancelled, another transaction took its place, or it is not there, delete ${file}.`;
-  if (existsSync(file)) {
-    const saved = readFileSync(file, 'utf8').trim();
+  const saved = readIfPresent(file);
+  if (saved !== undefined) {
     if (!isHash(saved)) {
       throw new Error(`it is not known whether an earlier run sent this. ${lookAtTheAccount}`);
     }

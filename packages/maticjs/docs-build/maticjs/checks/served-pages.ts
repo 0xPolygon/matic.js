@@ -60,7 +60,14 @@ export const decodeEntities = (s: string): string =>
     .replace(/&amp;/g, '&');
 
 // The text of a piece of HTML: tags removed, entities decoded.
-export const htmlText = (html: string): string => decodeEntities(html.replace(/<[^>]+>/g, ''));
+export const htmlText = (html: string): string => {
+  let text = html;
+  for (let previous = ''; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^>]+>/g, '');
+  }
+  return decodeEntities(text);
+};
 
 // What a fetch of one page gave.
 export type FetchedPage = { status: number; html: string };

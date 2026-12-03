@@ -150,7 +150,7 @@ export const commentFragments = (code: string): string[] => {
     if (
       startsSentence &&
       first !== undefined &&
-      !new RegExp('\\b' + first.replace(/\$/g, '\\$') + '\\b').test(codeText)
+      !new RegExp('\\b' + first.replace(/[$\\]/g, '\\$&') + '\\b').test(codeText)
     )
       out.push(body);
     previous = body;
