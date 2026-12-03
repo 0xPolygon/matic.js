@@ -26,8 +26,12 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         if: "!startsWith(github.head_ref, 'changeset-release/')"
 
+      # The meta-sync bot PR runs a freshly published package's code in this
+      # job (only the tests import its JavaScript; codegen reads its JSON), so
+      # it must not receive the key; like a fork PR, it falls back to the
+      # public endpoints.
       - name: Compose test RPC env
-        if: "!startsWith(github.head_ref, 'changeset-release/')"
+        if: "!startsWith(github.head_ref, 'changeset-release/') && !startsWith(github.head_ref, 'automation/meta-sync')"
         env:
           POS_SDK_TEST_ETHEREUM_RPC_URL: ${{ vars.POS_SDK_TEST_ETHEREUM_RPC_URL }}
           POS_SDK_TEST_POLYGON_RPC_URL: ${{ vars.POS_SDK_TEST_POLYGON_RPC_URL }}
