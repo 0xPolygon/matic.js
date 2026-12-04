@@ -52,8 +52,29 @@ export type RootChainConfig = RootChainSettings &
 
 const DEFAULT_ROOT_CHAIN_BLOCK: BlockTag = 'safe';
 
+/**
+ * Advanced: the contract on Ethereum that records which Polygon blocks are checkpointed.
+ *
+ * You do not create this yourself. You get it from `pos.rootChain`, where
+ * `pos` is a `POSClient`. Most readers never need it: `pos.getCheckpointStatus`
+ * and the token handles' status methods answer whether a withdrawal is ready.
+ * Use it only when you track checkpoints yourself. It reads at the block set
+ * as `rootChainDefaultBlock` in `POSClient.init` (`'safe'` by default). Example, the
+ * whole of `examples/read-checkpoints.ts`:
+ *
+ * {@includeCode ../../examples/read-checkpoints.ts}
+ * @group Advanced
+ */
 export class RootChain {
   private readonly caller: ContractCaller<typeof RootChainABI>;
+  /**
+   * The Ethereum block every checkpoint read on this handle is made at.
+   *
+   * It is `'safe'` unless `rootChainDefaultBlock` was set in `POSClient.init`.
+   * Reading at a safe or finalized block avoids seeing a checkpoint that is
+   * later reorganised away.
+   * @hidden
+   */
   readonly defaultBlock: BlockTag;
 
   constructor(config: RootChainConfig) {
@@ -74,10 +95,14 @@ export class RootChain {
     }
   }
 
+  // The bridge uses this as the "is the burn tx safe to exit?" gate.
   /**
-   * Returns the highest child-chain block number that has been
-   * checkpointed onto the parent chain. The bridge uses this as the
-   * "is the burn tx safe to exit?" gate.
+   * Reads the highest Polygon block number that is covered by a checkpoint on Ethereum.
+   *
+   * A burn whose block number is at or below it can be exited. The read is
+   * made at the block set as `rootChainDefaultBlock` in `POSClient.init`
+   * (`'safe'` by default).
+   * @returns The last checkpointed Polygon block number.
    */
   async getLastChildBlock(): Promise<bigint> {
     return withOperation({
@@ -87,14 +112,18 @@ export class RootChain {
     });
   }
 
+  // Both the existence check (`isCheckPointed_`) and the lookups
+  // inside `findCheckpointSlot` should observe the same L1 block tag —
+  // `defaultBlock` from the constructor is forwarded to every read
+  // here so the search and the existence check see a consistent view.
   /**
-   * Resolve the parent-chain header-block id that contains the given
-   * child-chain block number. Wraps the binary-search helper.
+   * Finds the checkpoint on Ethereum that covers a given Polygon block.
    *
-   * Both the existence check (`isCheckPointed_`) and the lookups
-   * inside `findCheckpointSlot` should observe the same L1 block tag —
-   * `defaultBlock` from the constructor is forwarded to every read
-   * here so the search and the existence check see a consistent view.
+   * Use it to learn which checkpoint a burn's block belongs to. It reads at
+   * the block set as `rootChainDefaultBlock` in `POSClient.init` (`'safe'` by
+   * default), and rejects when no checkpoint covers the block yet.
+   * @param childBlockNumber The Polygon block number to look up: for a burn, `blockNumber` of the receipt from `startWithdraw(…).confirmed()`.
+   * @returns The id of the checkpoint header block that contains it.
    */
   async findRootBlockFromChild(childBlockNumber: bigint): Promise<bigint> {
     const blockTag = this.defaultBlock;

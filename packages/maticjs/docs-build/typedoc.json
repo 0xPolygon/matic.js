@@ -1,0 +1,79 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "tsconfig": "../tsconfig.json",
+  "entryPoints": [
+    "../src/index.ts",
+    "../src/plasma/index.ts",
+    "../src/staking/index.ts",
+    "../src/adapters/viem.ts",
+    "../src/adapters/ethers-v6.ts",
+    "../src/adapters/ethers-v5.ts"
+  ],
+  "sortEntryPoints": false,
+  "readme": "none",
+  "excludeExternals": true,
+  "excludePrivate": true,
+  "excludeProtected": true,
+  "excludeInternal": true,
+  "categorizeByGroup": true,
+  "groupOrder": [
+    "Client",
+    "Tokens",
+    "Transactions",
+    "Bridge status",
+    "Status",
+    "Contracts",
+    "Results",
+    "Parameters",
+    "Permit (EIP-2612)",
+    "Adapter",
+    "Logging",
+    "Advanced",
+    "Errors",
+    "*"
+  ],
+  "categoryOrder": [
+    "Checking errors",
+    "Operation errors",
+    "Condition errors",
+    "Error details",
+    "*"
+  ],
+  "kindSortOrder": [
+    "Project",
+    "Module",
+    "Namespace",
+    "Function",
+    "Class",
+    "TypeAlias",
+    "Interface",
+    "Enum",
+    "Variable",
+    "Constructor",
+    "Property",
+    "Accessor",
+    "Method",
+    "EnumMember",
+    "Reference"
+  ],
+  "sort": ["kind", "alphabetical-ignoring-documents"],
+  "pretty": false,
+  "plugin": ["./lib/plugin/plugin.ts"],
+  "externalSymbolLinkMappings": {
+    "viem": {
+      "PublicClient": "https://viem.sh/docs/clients/public",
+      "WalletClient": "https://viem.sh/docs/clients/wallet"
+    },
+    "ethers": {
+      "Provider": "https://docs.ethers.org/v6/api/providers/#Provider",
+      "Signer": "https://docs.ethers.org/v6/api/providers/#Signer"
+    },
+    "@ethersproject/abstract-provider": {
+      "Provider": "https://docs.ethers.org/v5/api/providers/provider/"
+    },
+    "@ethersproject/abstract-signer": {
+      "Signer": "https://docs.ethers.org/v5/api/signer/"
+    }
+  },
+  "memberLayout": "./maticjs/reference-layout.json"
+}

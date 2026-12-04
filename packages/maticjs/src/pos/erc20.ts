@@ -88,9 +88,40 @@ export interface ERC20Config {
 // 4.0 hoists ETH deposits to the top-level `POSClient` where they
 // belong; ERC20 only owns ERC20-specific deposit shapes.
 
+/**
+ * An ERC-20 token on one side of the PoS bridge: approve, deposit, withdraw, read balances.
+ *
+ * You do not create this yourself. You get one from a `POSClient`:
+ * `pos.parent.erc20(tokenAddress)` for the token on Ethereum and
+ * `pos.child.erc20(tokenAddress)` for the same token on Polygon, each with the
+ * token's address on that chain. Example, the whole of
+ * `examples/token-handles.ts`, which gets a handle on each chain and reads through it:
+ *
+ * {@includeCode ../../examples/token-handles.ts}
+ *
+ * To deposit, call `approve` then `deposit` on the Ethereum handle. To withdraw,
+ * call `startWithdraw` on the Polygon handle, wait for the checkpoint, then
+ * `completeWithdraw` on the Ethereum handle. Sending a transaction needs an
+ * adapter with a wallet or signer. Amounts are `bigint` values in the token's
+ * base units, with no decimals applied.
+ * @group Tokens
+ */
 export class ERC20 {
   private readonly caller: ContractCaller<typeof ChildERC20ABI>;
+  /**
+   * The token contract address this handle was created with.
+   *
+   * It is the token's address on Ethereum for a `pos.parent` handle and on
+   * Polygon for a `pos.child` handle.
+   */
   readonly tokenAddress: Hex;
+  /**
+   * True when this handle is for the token on Ethereum, false when it is for the token on Polygon.
+   *
+   * Handles from `pos.parent` have it set, handles from `pos.child` do not.
+   * It decides which bridge methods the handle allows.
+   * @hidden
+   */
   readonly isParent: boolean;
   private readonly bridge: POSBridgeHelpers;
   private readonly rootChainManager: RootChainManager;
@@ -120,7 +151,14 @@ export class ERC20 {
     });
   }
 
-  /** ERC-20 `balanceOf(userAddress)`. Returned as native `bigint`. */
+  /**
+   * Reads how much of this token an address holds on the handle's chain.
+   *
+   * Use it to check funds before a deposit, a withdrawal or a transfer.
+   * @param userAddress Address whose balance to read, 0x-prefixed.
+   * @param options Optional read overrides; only `blockTag` is used.
+   * @returns The balance in the token's base units.
+   */
   async getBalance(userAddress: string, options?: ContractCallerOptions): Promise<bigint> {
     return withOperation({
       error: TokenReadError,
@@ -134,10 +172,19 @@ export class ERC20 {
     });
   }
 
+  // When `spender` is omitted the allowance is read against the bridge's
+  // predicate contract — the legacy default and what every standard deposit
+  // flow uses.
   /**
-   * `allowance(userAddress, spender)`. When `spender` is omitted, the
-   * allowance is read against the bridge's predicate contract — the
-   * legacy default and what every standard deposit flow uses.
+   * Reads how much of this token a spender may move on behalf of an address.
+   *
+   * On an Ethereum handle the spender defaults to the bridge's predicate for
+   * this token, so the answer tells you whether `approve` is needed before
+   * `deposit`. On a Polygon handle there is no default and
+   * `options.spenderAddress` is required.
+   * @param userAddress Address of the token owner, 0x-prefixed.
+   * @param options Optional `spenderAddress` (0x-prefixed) to read the allowance for, plus read overrides, of which only `blockTag` is used.
+   * @returns The allowance in the token's base units.
    */
   async getAllowance(
     userAddress: string,
@@ -172,9 +219,14 @@ export class ERC20 {
   }
 
   /**
-   * Approve the bridge predicate (default) or an arbitrary spender to
-   * spend `amount`. On the child chain, `spenderAddress` MUST be
-   * supplied — there is no predicate to default to.
+   * Approves a spender to move an amount of this token for the sending account.
+   *
+   * On an Ethereum handle the spender defaults to the bridge's predicate for
+   * this token, which is the approval `deposit` needs, so call it before
+   * depositing. On a Polygon handle you must pass `options.spenderAddress`.
+   * @param amount Amount to approve, in the token's base units.
+   * @param options Optional `spenderAddress` (0x-prefixed) to approve instead of the bridge predicate, plus per-call overrides; see `TxOptions`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.
    */
   async approve(
     amount: bigint,
@@ -203,7 +255,16 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link approve} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as approve, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `approve` and applies the same checks.
+   * @param amount Amount to approve, in the token's base units.
+   * @param options Optional `spenderAddress` (0x-prefixed) to approve instead of the bridge predicate; of the other overrides only `value` is used: `from` and the rest are ignored, because the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareApprove(
     amount: bigint,
     options: ContractCallerOptions & { spenderAddress?: string } = {}
@@ -231,7 +292,14 @@ export class ERC20 {
     });
   }
 
-  /** Convenience wrapper: `approve(2^256 - 1, …)`. */
+  /**
+   * Approves the bridge's predicate, or another spender, to move an unlimited amount of this token.
+   *
+   * It is `approve` with the largest possible amount (2^256 - 1), so later
+   * deposits of this token need no further approval.
+   * @param options Optional `spenderAddress` (0x-prefixed) to approve instead of the bridge predicate, plus per-call overrides; see `TxOptions`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.
+   */
   async approveMax(
     options: ContractCallerOptions & { spenderAddress?: string } = {}
   ): Promise<TxResult> {
@@ -247,7 +315,15 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link approveMax} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as approveMax, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `approveMax` and applies the same checks.
+   * @param options Optional `spenderAddress` (0x-prefixed) to approve instead of the bridge predicate; of the other overrides only `value` is used: `from` and the rest are ignored, because the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareApproveMax(
     options: ContractCallerOptions & { spenderAddress?: string } = {}
   ): Promise<PreparedTx> {
@@ -264,8 +340,22 @@ export class ERC20 {
   }
 
   /**
-   * Bridge-deposit `amount` of the token to `userAddress`. Only valid
-   * on the parent chain; calling on a child-chain token throws.
+   * Deposits an amount of this token from Ethereum to an address on Polygon.
+   *
+   * Only works on an Ethereum handle (`pos.parent.erc20`); on a Polygon handle
+   * it rejects. Approve the bridge first with `approve` or `approveMax`. The
+   * tokens arrive on Polygon once the deposit is synced. To follow it, pass
+   * `transactionHash` of the receipt that `confirmed()` resolves with to
+   * `pos.getDepositStatus`.
+   *
+   * Example, the whole of `examples/erc20-deposit.ts`:
+   *
+   * {@includeCode ../../examples/erc20-deposit.ts}
+   *
+   * @param amount Amount to deposit, in the token's base units.
+   * @param userAddress Address that receives the tokens on Polygon, 0x-prefixed.
+   * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`.
+   * @returns The deposit transaction on Ethereum: await `confirmed()` for the receipt, and pass the receipt's `transactionHash` to `pos.getDepositStatus` (see {@link TxResult} for why not `hash`).
    */
   async deposit(
     amount: bigint,
@@ -283,7 +373,17 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link deposit} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as deposit, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `deposit` and applies the same checks.
+   * @param amount Amount to deposit, in the token's base units.
+   * @param userAddress Address that receives the tokens on Polygon, 0x-prefixed.
+   * @param options Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareDeposit(
     amount: bigint,
     userAddress: string,
@@ -306,8 +406,18 @@ export class ERC20 {
   }
 
   /**
-   * Bridge-deposit `amount` plus ETH for `swapCallData`. Mainnet-only
-   * because the GasSwapper contract is only deployed there.
+   * Deposits this token to Polygon and, in the same transaction, sends ETH to the GasSwapper contract for a swap.
+   *
+   * Use it instead of `deposit` when the deposit should carry an ETH swap
+   * with it, described by `swapCallData`. The transaction goes through the
+   * bridge's GasSwapper contract, so it only works on an Ethereum handle on
+   * mainnet, where that contract is deployed; elsewhere it rejects.
+   * @param amount Amount of the token to deposit, in its base units.
+   * @param userAddress Address that receives the tokens on Polygon, 0x-prefixed.
+   * @param swapEthAmount ETH to send with the transaction for the swap, in wei.
+   * @param swapCallData 0x-prefixed calldata for the swap that the GasSwapper contract runs, usually from an off-chain swap quoter.
+   * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`. `value` is always set to `swapEthAmount`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.
    */
   async depositWithGas(
     amount: bigint,
@@ -338,7 +448,19 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link depositWithGas} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as depositWithGas, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `depositWithGas` and applies the same checks. The ETH for the swap is in `value`.
+   * @param amount Amount of the token to deposit, in its base units.
+   * @param userAddress Address that receives the tokens on Polygon, 0x-prefixed.
+   * @param swapEthAmount ETH to send with the transaction for the swap, in wei.
+   * @param swapCallData 0x-prefixed calldata for the swap that the GasSwapper contract runs, usually from an off-chain swap quoter.
+   * @param options Optional overrides; none is used: `value` is always set to `swapEthAmount`, and the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareDepositWithGas(
     amount: bigint,
     userAddress: string,
@@ -376,8 +498,20 @@ export class ERC20 {
   }
 
   /**
-   * Burn `amount` on the child chain to start a withdrawal. Only
-   * valid on the child chain.
+   * Burns an amount of this token on Polygon, the first step of withdrawing it to Ethereum.
+   *
+   * Only works on a Polygon handle (`pos.child.erc20`). Keep the burn's
+   * hash, taken from the receipt `confirmed()` resolves with (see
+   * {@link TxResult}): once the burn is checkpointed (poll `getWithdrawExitStatus`), pass
+   * it to `completeWithdraw` on the Ethereum handle for the same token.
+   *
+   * Example, the whole of `examples/erc20-withdraw.ts`:
+   *
+   * {@includeCode ../../examples/erc20-withdraw.ts}
+   *
+   * @param amount Amount to burn, in the token's base units.
+   * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`.
+   * @returns The burn transaction on Polygon: await `confirmed()` for the receipt; every later withdrawal step takes the receipt's `transactionHash` (see {@link TxResult} for why not `hash`).
    */
   async startWithdraw(amount: bigint, options: ContractCallerOptions = {}): Promise<TxResult> {
     return withOperation({
@@ -395,7 +529,16 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link startWithdraw} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as startWithdraw, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `startWithdraw` and applies the same checks.
+   * @param amount Amount to burn, in the token's base units.
+   * @param options Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareStartWithdraw(
     amount: bigint,
     options: ContractCallerOptions = {}
@@ -416,8 +559,37 @@ export class ERC20 {
   }
 
   /**
-   * Submit the exit-payload that completes a withdrawal. Only valid
-   * on the parent chain. Set `isFast: true` to use the proof-API path.
+   * Completes a withdrawal on Ethereum by submitting the exit proof for a burn made on Polygon.
+   *
+   * Only works on an Ethereum handle, and only once the burn is checkpointed;
+   * check with `getWithdrawExitStatus` first. By default the SDK builds the
+   * proof itself from Ethereum and Polygon RPC. With `options.isFast` set to
+   * `true` it fetches the proof from the proof generation API set as
+   * `proofGenerationApiUrl` in `POSClient.init`: it rejects if no URL is set,
+   * and builds the proof itself if the API call fails.
+   *
+   * The example under `startWithdraw` shows this call as its step 3. To
+   * complete a withdrawal in a later run, from the saved hash of its burn, the
+   * whole of `examples/withdraw-complete.ts`.
+   * Run it again only when the transaction it sent is mined: a run that starts
+   * while that transaction is pending can send a second one. Before it sends
+   * the exit, the example reads the account's transaction count on Ethereum and
+   * sends nothing while the node reports a pending transaction there, which
+   * stops a second send only when that node knows the pending transaction. If
+   * the pending transaction is never mined, replace it with a transaction of
+   * the same nonce and a higher fee, or cancel it the same way, from the wallet
+   * that holds the key, and run again when that one is mined. Do not send a
+   * second exit for the same burn. When the SDK's gas estimate for an exit
+   * fails because the contract refuses the call, nothing is sent and the error
+   * is your library's own, not an SDK error: with viem a
+   * `ContractFunctionExecutionError` whose chain holds an
+   * `EstimateGasExecutionError`.
+   *
+   * {@includeCode ../../examples/withdraw-complete.ts}
+   *
+   * @param burnTransactionHash Hash of the mined burn transaction on Polygon, 0x-prefixed: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options Optional `isFast` (see above) and `burnEventSignature`, the topic of the burn log to prove (defaults to `LogEventSignature.Erc20Transfer`), plus per-call overrides; see `TxOptions`.
+   * @returns The exit transaction on Ethereum: its `hash`, and `confirmed()` to wait for the receipt.
    */
   async completeWithdraw(
     burnTransactionHash: string,
@@ -446,7 +618,16 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link completeWithdraw} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as completeWithdraw, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `completeWithdraw` and applies the same checks. It still reads both chains to build the exit proof.
+   * @param burnTransactionHash Hash of the mined burn transaction on Polygon, 0x-prefixed: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options Optional `isFast` and `burnEventSignature`, as for `completeWithdraw`; of the other overrides only `value` is used: `from` and the rest are ignored, because the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareCompleteWithdraw(
     burnTransactionHash: string,
     options: ContractCallerOptions & { burnEventSignature?: string; isFast?: boolean } = {}
@@ -474,7 +655,16 @@ export class ERC20 {
     });
   }
 
-  /** Shorthand for `completeWithdraw(..., { isFast: true })`. */
+  /**
+   * Completes a withdrawal on Ethereum using an exit proof fetched from the proof generation API.
+   *
+   * It is `completeWithdraw` with `isFast: true`, and it requires
+   * `proofGenerationApiUrl` in `POSClient.init`. Use it to skip building the
+   * proof from RPC; if the API call fails, the SDK builds the proof itself.
+   * @param burnTransactionHash Hash of the mined burn transaction on Polygon, 0x-prefixed: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options Optional `burnEventSignature`, the topic of the burn log to prove (defaults to `LogEventSignature.Erc20Transfer`), plus per-call overrides; see `TxOptions`.
+   * @returns The exit transaction on Ethereum: its `hash`, and `confirmed()` to wait for the receipt.
+   */
   async completeWithdrawFast(
     burnTransactionHash: string,
     options: ContractCallerOptions & { burnEventSignature?: string } = {}
@@ -492,7 +682,16 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link completeWithdrawFast} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as completeWithdrawFast, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `completeWithdrawFast` and applies the same checks.
+   * @param burnTransactionHash Hash of the mined burn transaction on Polygon, 0x-prefixed: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options Optional `burnEventSignature`, as for `completeWithdrawFast`; of the other overrides only `value` is used: `from` and the rest are ignored, because the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareCompleteWithdrawFast(
     burnTransactionHash: string,
     options: ContractCallerOptions & { burnEventSignature?: string } = {}
@@ -511,9 +710,17 @@ export class ERC20 {
   }
 
   /**
-   * Where a burn stands on the exit path: exited, checkpointed and ready to
-   * exit, or not yet checkpointed. One read, so the answer and its reason
-   * cannot disagree.
+   * Reports where a withdrawal of this token stands: not yet checkpointed, ready to complete, or completed.
+   *
+   * Works on either handle. Poll it after `startWithdraw` to know when to call
+   * `completeWithdraw`.
+   *
+   * A burn that was mined and reverted burned nothing, and this method does
+   * not answer for it: it rejects with a `BridgeStatusError` whose cause is
+   * `LogNotFoundInReceiptError`. Look at the transaction's status in a block
+   * explorer, and send a new burn only if it reverted.
+   * @param burnTxHash Hash of the mined burn transaction on Polygon, 0x-prefixed: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @returns A `WithdrawStatus`: `{ exited: true }`, or `{ exited: false, reason }` saying what to wait for.
    */
   async getWithdrawExitStatus(burnTxHash: string): Promise<WithdrawStatus> {
     return withOperation({
@@ -529,8 +736,14 @@ export class ERC20 {
   }
 
   /**
-   * Transfer `amount` to `to`. Standard ERC-20 transfer; works on
-   * both parent and child chains.
+   * Sends an amount of this token to another address on the handle's own chain.
+   *
+   * It is the token's own ERC-20 `transfer`; it does not cross the bridge.
+   * Works on both Ethereum and Polygon handles.
+   * @param amount Amount to send, in the token's base units.
+   * @param to Recipient address, 0x-prefixed.
+   * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.
    */
   async transfer(
     amount: bigint,
@@ -549,7 +762,17 @@ export class ERC20 {
     });
   }
 
-  /** Same as {@link transfer} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the same transaction as transfer, without sending it.
+   *
+   * Use it to sign through a smart-contract wallet such as a Safe, to batch it
+   * with other calls, or to show it to the user before they sign. It takes the
+   * same arguments as `transfer` and applies the same checks.
+   * @param amount Amount to send, in the token's base units.
+   * @param to Recipient address, 0x-prefixed.
+   * @param options Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }`, ready for a Safe, a batch or another signer.
+   */
   async prepareTransfer(
     amount: bigint,
     to: string,

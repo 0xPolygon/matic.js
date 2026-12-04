@@ -1,0 +1,6 @@
+[
+  {
+    "name": "StateSynced",
+    "reason": "The name of the on-chain deposit event. Pages name the event itself (as in StateSyncedEventNotFoundError); the hidden symbol is only the LogEventSignature key for it."
+  }
+]

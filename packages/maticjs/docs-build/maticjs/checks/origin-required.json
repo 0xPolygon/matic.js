@@ -1,0 +1,58 @@
+[
+  {
+    "where": "POSClient.getBlockProof(blockNumber)",
+    "mustName": "receipt"
+  },
+  {
+    "where": "POSClient.getBlockProof(range)",
+    "mustName": "findRootBlockFromChild"
+  },
+  {
+    "where": "RootChain.findRootBlockFromChild(childBlockNumber)",
+    "mustName": "receipt"
+  },
+  {
+    "where": "RootChainManager.exit(exitPayload)",
+    "mustName": "buildExitPayload"
+  },
+  {
+    "where": "RootChainManager.prepareExit(exitPayload)",
+    "mustName": "buildExitPayload"
+  },
+  {
+    "where": "StakingClient.validatorShare(address)",
+    "mustName": "getValidatorContract"
+  },
+  {
+    "where": "splitSignature.splitSignature(sig)",
+    "mustName": "preparePermit"
+  },
+  {
+    "where": "DelegateWithPermitParams.deadline",
+    "mustName": "preparePermit"
+  },
+  {
+    "where": "DelegateWithPermitParams.v",
+    "mustName": "splitSignature"
+  },
+  {
+    "where": "DelegateWithPermitParams.r",
+    "mustName": "splitSignature"
+  },
+  {
+    "where": "DelegateWithPermitParams.s",
+    "mustName": "splitSignature"
+  },
+  {
+    "where": "ClaimUndelegatedParams.nonce",
+    "mustName": "getUnbondNonce"
+  },
+  {
+    "where": "POSClient.buildExitPayload(eventSignature)",
+    "mustName": "LogEventSignature"
+  },
+  {
+    "where": "PlasmaWithdrawStatusParams.confirmTxHash",
+    "mustName": "confirmWithdraw"
+  }
+]

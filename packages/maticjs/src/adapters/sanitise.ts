@@ -161,10 +161,23 @@ const cloneError = (err: Error, copies: Copies): Error => {
 };
 
 /**
- * Strip RPC `token=...` query params from an error and its cause chain.
+ * Returns a copy of an error that is safe to log, with the access tokens in RPC URLs removed.
  *
- * Returns the input unchanged when it isn't an `Error`. When it is an
- * `Error`, returns a fresh sanitised copy — never mutates the input.
+ * Call it on any error you caught before you log it or send it to an error
+ * tracker. RPC URLs often carry a secret as a `token=` query parameter, and
+ * libraries put those URLs in error messages and fields. The copy has every
+ * such value replaced, in the message, in string fields and down the whole
+ * cause chain. The error you pass in is not changed. Errors this package
+ * raises are already redacted; this is for the errors of your wallet, RPC
+ * node or web3 library, which reach you unchanged.
+ *
+ * Example, the whole of `examples/log-error.ts`:
+ *
+ * {@includeCode ../../examples/log-error.ts}
+ *
+ * @param err - The value to clean, usually a caught error. Anything that is not an `Error` is returned as it is.
+ * @returns A redacted copy when `err` is an `Error`; otherwise `err` itself.
+ * @group Logging
  */
 export const sanitiseError = (err: unknown): unknown =>
   err instanceof Error ? cloneError(err, new Map()) : err;

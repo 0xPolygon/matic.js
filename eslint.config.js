@@ -91,6 +91,40 @@ export default defineConfig([
     }
   },
   {
+    // The documentation tool generates committed pages and fails the build on a wrong
+    // sentence, so a type hole in it can let a wrong page through as surely as one in the
+    // SDK can ship a bug. It is held to the rules of src: no any, no non-null assertion, no
+    // double cast, no suppressed compiler error. A function it declares with two or more
+    // parameters takes one object, so a call names what each argument is; a callback passed
+    // inline (a comparator, a reducer) keeps positional parameters and is not matched.
+    files: ['packages/maticjs/docs-build/**/*.ts'],
+    plugins: { '@typescript-eslint': tsPlugin },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        { 'ts-expect-error': true, 'ts-ignore': true, 'ts-nocheck': true }
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSAsExpression > TSUnknownKeyword',
+          message:
+            'Double type-assertion (`as unknown as X`) bypasses the type checker. Narrow with a guard or parse with a Zod schema.'
+        },
+        {
+          selector: 'FunctionDeclaration[params.length>1]',
+          message: 'A function with two or more parameters takes one object.'
+        },
+        {
+          selector: 'VariableDeclarator > ArrowFunctionExpression[params.length>1]',
+          message: 'A function with two or more parameters takes one object.'
+        }
+      ]
+    }
+  },
+  {
     ignores: [
       '**/dist/**',
       // standalone consumer-facing reference scripts, not part of the workspace

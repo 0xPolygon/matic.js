@@ -1,3 +1,7 @@
+/**
+ * Adapter entry point.
+ * @module ethers v6 adapter
+ */
 import type {
   ContractRunner,
   FeeData,
@@ -50,16 +54,37 @@ import { bytesToHex, hexToBytes } from '../utils/bytes.js';
 const SCAN_MARGIN = 16;
 
 /**
- * Constructor params for {@link EthersV6Adapter}.
+ * The ethers v6 provider and signer for one chain, passed to ethersV6Adapter.
  *
- * Identical shape to {@link EthersV5Adapter}'s config — the v6 type
- * names happen to differ but their roles are the same. Consumers pick
- * the v6 adapter by importing `ethersV6Adapter` from the
- * `@polygonlabs/maticjs/ethers-v6` subpath, so there is no runtime
- * discriminator — the import path IS the choice.
+ * You build this object yourself from an ethers v6 provider and, to send
+ * transactions, a signer. Make one per chain: one for Ethereum and one for
+ * Polygon.
+ * @group Adapter
  */
 export interface EthersV6AdapterConfig {
+  /**
+   * The ethers v6 [`Provider`](https://docs.ethers.org/v6/api/providers/#Provider)
+   * for this chain: a `JsonRpcProvider`, or a `BrowserProvider` around a
+   * browser wallet. Every contract read and every receipt lookup by hash
+   * goes through it, and so does the gas estimate of a write when the adapter
+   * has no `signer`. With a `signer`, the gas estimate and the wait for a
+   * sent transaction (`confirmed()`) go through the signer and the provider
+   * it is connected to. Withdrawals also send raw JSON-RPC requests through it, which a
+   * `JsonRpcProvider` and a `BrowserProvider` support; with a provider without a `send` method, such as
+   * `FallbackProvider`, those calls reject with their operation error, whose
+   * cause is `Web3ClientNotInitializedError`.
+   */
   provider: Provider;
+  /**
+   * The ethers v6 [`Signer`](https://docs.ethers.org/v6/api/providers/#Signer)
+   * that signs and sends transactions on this chain, for example a `Wallet`
+   * connected to `provider`. Leave it out for a read-only adapter. A write
+   * then rejects with its operation error, whose cause is
+   * `Web3ClientNotInitializedError`, once its gas estimate has passed:
+   * without a `gasLimit` option the SDK estimates gas first, through
+   * `provider`, and an error from that estimate reaches you as ethers threw
+   * it.
+   */
   signer?: Signer;
 }
 
@@ -84,6 +109,8 @@ export interface EthersV6AdapterConfig {
  * directly because the bare `ethers` at this monorepo level is v6 (the
  * `ethers-v5` alias only exists for the v5 adapter). This replaces the
  * old dynamic `await import('ethers')`.
+ * @group Adapter
+ * @hidden
  */
 export class EthersV6Adapter implements Adapter {
   /**
@@ -480,16 +507,23 @@ export class EthersV6Adapter implements Adapter {
 }
 
 /**
- * Construct an ethers-v6-backed {@link Adapter} for `POSClient.init`.
+ * Creates the adapter that connects a client to one chain through ethers v6.
  *
- * This factory is the public entry point at
- * `@polygonlabs/maticjs/ethers-v6`. Consumers pass the constructed
- * `ethersV6Adapter(...)` result as `POSClientConfig.parent` / `.child`.
+ * Use it when your application uses ethers version 6. Import it from
+ * `@polygonlabs/maticjs/ethers-v6`, call it once per chain with that chain's
+ * provider and signer, and pass the two results as `parent` (Ethereum) and
+ * `child` (Polygon) to `POSClient.init`, `PlasmaClient.init` or, with
+ * `parent` only, `StakingClient.init`. The returned {@link Adapter} has
+ * nothing you need to call yourself.
  *
- * ```ts
- * import { ethersV6Adapter } from '@polygonlabs/maticjs/ethers-v6';
- * parent: ethersV6Adapter({ provider, signer })
- * ```
+ * Example, the whole of `examples/client-ethers-v6.ts`:
+ *
+ * {@includeCode ../../examples/client-ethers-v6.ts}
+ *
+ * @param config - The ethers v6 provider for one chain, and the signer that
+ * sends transactions on it.
+ * @returns The adapter for that chain.
+ * @group Adapter
  */
 export function ethersV6Adapter(config: EthersV6AdapterConfig): Adapter {
   return new EthersV6Adapter(config);

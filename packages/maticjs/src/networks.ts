@@ -1,10 +1,17 @@
+// The CDN at `ADDRESS_INDEX_URL` exposes one address index per network at
+// `<baseUrl>/<segment>/index.json`, where the segment comes from
+// `ADDRESS_INDEX_PATH`. New networks are added here once the
+// Polygon ops team publishes a corresponding index.
 /**
- * Supported PoS bridge networks.
+ * The name of a Polygon PoS bridge network the SDK can connect to.
  *
- * The CDN at `ADDRESS_INDEX_URL` exposes one address index per network at
- * `<baseUrl>/<segment>/index.json`, where the segment comes from
- * {@link ADDRESS_INDEX_PATH}. New networks are added here once the
- * Polygon ops team publishes a corresponding index.
+ * `'mainnet'` is Ethereum with Polygon PoS; `'amoy'` is Sepolia with the
+ * Amoy testnet. You pass it as `network` in `POSClient.init`. The SDK uses
+ * it to pick the bridge contract address list it downloads from Polygon's
+ * hosted address index, and the chain ids it checks every write against.
+ * @group Client
+ * @inline
+ * @category Expanded in place
  */
 export type Network = 'mainnet' | 'amoy';
 
@@ -22,14 +29,18 @@ export const ADDRESS_INDEX_PATH: Record<Network, string> = {
   amoy: 'testnet/amoy'
 };
 
+// Addresses are typed as `0x${string}` (viem's `Address` shape) so they
+// compose with viem's typed contract calls without an extra cast.
 /**
- * Shape of the address index returned by the CDN.
+ * The bridge contract addresses for one network, as 0x-prefixed hex.
  *
- * `GasSwapper` is optional — it isn't deployed on every network. All other
- * contracts are required for any consumer that uses the bridge.
- *
- * Addresses are typed as `\`0x\${string}\`` (viem's `Address` shape) so they
- * compose with viem's typed contract calls without an extra cast.
+ * You get it from `pos.getAddresses()`, or you pass your own as
+ * `addresses` in `POSClient.init` so the SDK does not download the list.
+ * Use it to call a bridge contract the SDK does not wrap, with the ABIs
+ * from `@polygonlabs/maticjs/abi`. The fields marked optional are not
+ * deployed or listed on every network; all others are required to use
+ * the bridge.
+ * @group Advanced
  */
 export interface NetworkAddresses {
   /**
@@ -37,9 +48,13 @@ export interface NetworkAddresses {
    * bridge does not use it. It is not `RootChain`, despite the name.
    */
   RootChainManager: `0x${string}`;
+  /** The ERC-20 predicate on Ethereum: the spender you approve before an ERC-20 deposit. */
   ERC20Predicate: `0x${string}`;
+  /** The ERC-721 predicate on Ethereum: the contract you approve to move tokens for an ERC-721 deposit. */
   ERC721Predicate: `0x${string}`;
+  /** The ERC-1155 predicate on Ethereum: the contract you approve to move tokens for an ERC-1155 deposit. */
   ERC1155Predicate: `0x${string}`;
+  /** The Ether predicate on Ethereum, the bridge contract for ETH deposits and exits. */
   EtherPredicate: `0x${string}`;
   /**
    * The checkpoint contract. It stores the checkpoint headers that every exit
@@ -47,31 +62,44 @@ export interface NetworkAddresses {
    * It is not `RootChainManager`.
    */
   RootChain: `0x${string}`;
+  /**
+   * The GasSwapper contract on Ethereum, used by the deposit-with-gas methods.
+   *
+   * `ERC20.depositWithGas` and `pos.depositEtherWithGas` call it. It is
+   * absent where it is not deployed, and those methods then reject.
+   */
   GasSwapper?: `0x${string}`;
   /**
-   * Mintable-ERC-1155 predicate. Optional — only some networks deploy a
-   * dedicated predicate for mint-on-exit ERC-1155 tokens. When absent,
-   * `ERC1155.approveAllForMintable` throws
+   * The predicate for mintable ERC-1155 tokens, which are minted on Ethereum
+   * when they exit. It is the operator `ERC1155.approveAllForMintable`
+   * approves. Only some networks list it; where it is absent that method
+   * rejects with an `ApproveError` whose cause is
    * `ContractNotAvailableOnNetworkError`.
    */
   MintableERC1155Predicate?: `0x${string}`;
+  // Optional like the ERC-1155 one; they widen the set of predicates
+  // `typeToPredicate` may legitimately return for mint-on-exit tokens.
   /**
-   * Mintable-ERC-20 / ERC-721 predicate proxies. Optional like the
-   * ERC-1155 one; they widen the set of predicates `typeToPredicate`
-   * may legitimately return for mint-on-exit tokens.
+   * The predicate for mintable ERC-20 tokens, which are minted on Ethereum
+   * when they exit. Only some networks list it.
    */
   MintableERC20Predicate?: `0x${string}`;
+  /**
+   * The predicate for mintable ERC-721 tokens, which are minted on Ethereum
+   * when they exit. Only some networks list it.
+   */
   MintableERC721Predicate?: `0x${string}`;
   /**
-   * Live StakeManager proxy (never the implementation). Optional so that
-   * bridge-only consumers supplying `addresses:` need not add it; the
-   * staking client validates presence and throws
-   * `ContractNotAvailableOnNetworkError` when absent.
+   * The StakeManager contract on Ethereum, used by the
+   * staking client. Optional, so a bridge-only `addresses` object can leave
+   * it out; `StakingClient.init` rejects with an
+   * `InitError` whose cause is `ContractNotAvailableOnNetworkError` when it is
+   * missing.
    */
   StakeManager?: `0x${string}`;
-  /** Legacy MATIC staking token. Optional for the same reason as `StakeManager`. */
+  /** The MATIC token on Ethereum, used by the staking client. Optional for the same reason as `StakeManager`. */
   MaticToken?: `0x${string}`;
-  /** POL staking token. Optional for the same reason as `StakeManager`. */
+  /** The POL token on Ethereum, used by the staking client. Optional for the same reason as `StakeManager`. */
   PolToken?: `0x${string}`;
 }
 

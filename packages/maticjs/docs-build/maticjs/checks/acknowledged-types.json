@@ -1,0 +1,52 @@
+[
+  {
+    "page": "functions/sanitiseError",
+    "contains": "err: unknown",
+    "reason": "The parameter takes any caught value. The page says: \"The value to clean, usually a caught error. Anything that is not an Error is returned as it is\", and for the result \"A redacted copy when err is an Error; otherwise err itself.\""
+  },
+  {
+    "page": "interfaces/Logger",
+    "contains": "obj: object",
+    "reason": "The logger methods take any object of fields. Each parameter says \"Structured fields describing the event\", and the page intro lists the keys the SDK passes (contract, method, args, chainId; err on warnings)."
+  },
+  {
+    "page": "interfaces/Adapter",
+    "contains": "read(req: ReadRequest): Promise<unknown>",
+    "reason": "The result of a contract read has the type of the function called. The read() description says what each kind of output is returned as."
+  },
+  {
+    "page": "interfaces/Adapter",
+    "contains": "readonly unknown[]",
+    "reason": "JSON-RPC parameters, of any JSON type: \"The method's parameters, in order.\""
+  },
+  {
+    "page": "interfaces/ReadRequest",
+    "contains": "abi: unknown",
+    "reason": "\"ABI of the contract, in the JSON ABI format your web3 library accepts.\""
+  },
+  {
+    "page": "interfaces/ReadRequest",
+    "contains": "args: readonly unknown[]",
+    "reason": "\"Arguments to the function, in ABI order; omitted when the function takes none.\""
+  },
+  {
+    "page": "interfaces/WriteRequest",
+    "contains": "abi: unknown",
+    "reason": "\"ABI of the contract, in the JSON ABI format your web3 library accepts.\""
+  },
+  {
+    "page": "interfaces/WriteRequest",
+    "contains": "args: readonly unknown[]",
+    "reason": "\"Arguments to the function, in ABI order; omitted when the function takes none.\""
+  },
+  {
+    "page": "matic-js/errors",
+    "contains": "isMaticjsError(err: unknown)",
+    "reason": "Takes any caught value: \"The value to test, usually a caught error.\""
+  },
+  {
+    "page": "matic-js/errors",
+    "contains": "rootCause(err: unknown): unknown",
+    "reason": "Takes any caught value and returns \"The deepest error found, which can be a plain object (a JSON-RPC error body) rather than an Error; null when err is not an Error.\""
+  }
+]

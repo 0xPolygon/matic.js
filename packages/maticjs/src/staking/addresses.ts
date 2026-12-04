@@ -7,18 +7,25 @@
 import type { Hex } from '../adapter.js';
 import type { NetworkAddresses } from '../networks.js';
 
+// This is all a staking-only `addresses` override has to carry: the bridge
+// keys of NetworkAddresses are never read by staking, so a consumer that
+// does not use the bridge need not invent placeholders for them.
 /**
- * The three contracts the staking client calls. This is all a
- * staking-only `addresses` override has to carry: the bridge keys of
- * {@link NetworkAddresses} are never read by staking, so a consumer that
- * does not use the bridge need not invent placeholders for them.
+ * The addresses of the three Ethereum contracts the staking client calls.
+ *
+ * Pass an object of this shape as `addresses` in {@link StakingClientConfig}
+ * when you want to supply the staking addresses yourself instead of having
+ * {@link StakingClient.init} load them; no bridge addresses are needed.
+ * {@link StakingClient.getAddresses} returns these three keys as well. On
+ * the amoy testnet the contracts are on Sepolia.
+ * @group Client
  */
 export interface StakingAddresses {
-  /** Live StakeManager proxy (never the implementation). */
+  /** Address of the StakeManager proxy contract (the proxy, not its implementation contract). */
   StakeManager: Hex;
-  /** Legacy MATIC staking token. */
+  /** Address of the MATIC token contract. */
   MaticToken: Hex;
-  /** POL staking token. */
+  /** Address of the POL token contract. */
   PolToken: Hex;
 }
 

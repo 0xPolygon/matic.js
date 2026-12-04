@@ -1,0 +1,172 @@
+{
+  "@sidebar": {
+    "PoS bridge": {
+      "Client": ["POSClient", "POSClientConfig"],
+      "Tokens": ["ERC20", "ERC721", "ERC1155"],
+      "Transactions": ["TxResult", "TxOptions", "PreparedTx", "Receipt", "ReceiptLog"],
+      "Bridge status": ["DepositStatus", "WithdrawStatus", "CheckpointStatus"],
+      "Logging": ["sanitiseError", "Logger"],
+      "Advanced": [
+        "NetworkAddresses",
+        "RootChain",
+        "RootChainManager",
+        "LogEventSignature",
+        "Adapter",
+        "ReadRequest",
+        "WriteRequest"
+      ]
+    },
+    "Plasma bridge": {
+      "Client": ["PlasmaClient", "PlasmaClientConfig"],
+      "Tokens": ["PlasmaParentERC20", "PlasmaChildERC20"]
+    },
+    "Staking": {
+      "Client": ["StakingClient", "StakingClientConfig", "StakingAddresses"],
+      "Contracts": ["ValidatorShare", "StakingToken", "StakeManager"]
+    }
+  },
+  "POSClient": {
+    "Create a client": ["init"],
+    "Token handles": ["parent", "child"],
+    "Deposit ETH": ["depositEther"],
+    "Check a deposit": ["getDepositStatus", "replayDeposit"],
+    "Check a withdrawal": ["getCheckpointStatus"],
+    "Advanced": [
+      "depositEtherWithGas",
+      "prepare*",
+      "getWithdrawStatus",
+      "getWithdrawStatusOnIndex",
+      "buildExitPayload",
+      "buildExitPayloadOnIndex",
+      "buildExitPayloads",
+      "getBlockProof",
+      "getAddresses",
+      "getPredicateAddress",
+      "getProofApi",
+      "rootChainManager",
+      "rootChain"
+    ]
+  },
+  "ERC20": {
+    "Deposit to Polygon": ["approve", "deposit"],
+    "Withdraw to Ethereum": ["startWithdraw", "getWithdrawExitStatus", "completeWithdraw"],
+    "Balances and transfers": ["getBalance", "getAllowance", "transfer"],
+    "Advanced": ["approveMax", "depositWithGas", "completeWithdrawFast", "prepare*", "tokenAddress"]
+  },
+  "ERC721": {
+    "Deposit to Polygon": ["approve", "deposit"],
+    "Withdraw to Ethereum": ["startWithdraw", "getWithdrawExitStatus", "completeWithdraw"],
+    "Tokens, approvals and transfers": [
+      "getTokensCount",
+      "getTokenIdAtIndexForUser",
+      "getAllTokens",
+      "isApproved",
+      "isApprovedAll",
+      "transfer"
+    ],
+    "Advanced": [
+      "approveAll",
+      "depositMany",
+      "startWithdrawMany",
+      "startWithdrawWithMetaData",
+      "getWithdrawExitStatusOnIndex",
+      "getWithdrawExitStatusOnIndices",
+      "completeWithdrawOnIndex",
+      "completeWithdrawFast",
+      "prepare*",
+      "tokenAddress"
+    ]
+  },
+  "ERC1155": {
+    "Deposit to Polygon": ["approveAll", "deposit"],
+    "Withdraw to Ethereum": ["startWithdraw", "getWithdrawExitStatus", "completeWithdraw"],
+    "Balances, approvals and transfers": ["getBalance", "isApprovedAll", "transfer"],
+    "Advanced": [
+      "approveAllForMintable",
+      "depositMany",
+      "startWithdrawMany",
+      "getWithdrawExitStatusMany",
+      "completeWithdrawMany",
+      "completeWithdrawFast",
+      "completeWithdrawFastMany",
+      "prepare*",
+      "tokenAddress"
+    ]
+  },
+  "PlasmaClient": {
+    "Create a client": ["init"],
+    "Token handles": ["parent", "child"],
+    "Check a withdrawal": ["getWithdrawStatus"],
+    "Advanced": ["processExits", "prepareProcessExits", "getProcessExitsGasLimit", "getAddresses"]
+  },
+  "PlasmaParentERC20": {
+    "Deposit to Polygon": ["approve", "deposit"],
+    "Finish a withdrawal": ["getWithdrawStatus", "confirmWithdraw", "completeWithdraw"],
+    "Balances": ["getBalance", "getAllowance"],
+    "Advanced": [
+      "approveMax",
+      "confirmWithdrawFast",
+      "getCompleteWithdrawGasLimit",
+      "prepare*",
+      "tokenAddress"
+    ]
+  },
+  "PlasmaChildERC20": {
+    "Start a withdrawal": ["startWithdraw"],
+    "Balances": ["getBalance"],
+    "Advanced": ["prepare*", "tokenAddress"]
+  },
+  "StakingClient": {
+    "Create a client": ["init"],
+    "Contract handles": ["pol", "matic", "stakeManager", "validatorShare"],
+    "Advanced": ["getAddresses"]
+  },
+  "ValidatorShare": {
+    "Delegate": ["delegate", "getMinAmount", "getExchangeRate", "delegateWithPermit"],
+    "Read a position": ["getTotalStake", "getLiquidRewards", "getBalance"],
+    "Rewards": ["withdrawRewards", "restakeRewards"],
+    "Undelegate": ["undelegate", "getUnbondNonce", "getUnbondNew", "claimUndelegated"],
+    "Advanced": ["delegateMatic", "getUnbond", "getValidatorId", "prepare*", "address"]
+  },
+  "StakeManager": {
+    "Find a validator": [
+      "getValidatorId",
+      "getValidatorContract",
+      "getValidator",
+      "getValidatorStake",
+      "getDelegatedAmount"
+    ],
+    "Read the protocol": [
+      "getCurrentEpoch",
+      "getTotalStaked",
+      "getMinDeposit",
+      "getMinHeimdallFee",
+      "getWithdrawalDelay",
+      "getCheckpointReward",
+      "isLocked"
+    ],
+    "Run a validator": [
+      "stakeFor",
+      "restake",
+      "withdrawValidatorRewards",
+      "topUpHeimdallFee",
+      "updateCommissionRate",
+      "updateSigner",
+      "unstake",
+      "claimUnstaked"
+    ],
+    "Move a delegation": ["migrateDelegation"],
+    "Advanced": ["stakeForMatic", "prepare*", "getAddress"]
+  },
+  "StakingToken": {
+    "Balance and approval": ["getBalance", "getAllowanceForStakeManager", "approveStakeManager"],
+    "Sign a permit": ["preparePermit", "getNonce"],
+    "Advanced": [
+      "approveMaxForStakeManager",
+      "prepareApproveStakeManager",
+      "prepareApproveMaxForStakeManager",
+      "supportsPermit",
+      "getAddress"
+    ]
+  }
+}

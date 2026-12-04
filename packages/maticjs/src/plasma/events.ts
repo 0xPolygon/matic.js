@@ -3,6 +3,7 @@
  * `LogEventSignature` because only the `./plasma` entry's consumers use them.
  * Hardcoded, and a unit test derives each from the matching event of the
  * generated Plasma ABI, so this module needs no hashing library at load time.
+ * @hidden
  */
 export const PlasmaEventSignature = {
   /**
@@ -20,4 +21,7 @@ export const PlasmaEventSignature = {
   ExitStarted: '0xaa5303fdad123ab5ecaefaf69137bf8632257839546d43a3b3dd148cc2879d6f'
 } as const;
 
+/**
+ * @hidden
+ */
 export type PlasmaEventSignature = (typeof PlasmaEventSignature)[keyof typeof PlasmaEventSignature];

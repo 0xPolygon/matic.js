@@ -1,0 +1,71 @@
+---
+title: Overview
+description: Which client to create, which adapter to give it, where each is imported from, and the values that appear in every signature.
+---
+
+import ClientAmoy from '/snippets/matic-js/examples/client-amoy.mdx';
+import ClientViem from '/snippets/matic-js/examples/client-viem.mdx';
+import Erc20Deposit from '/snippets/matic-js/examples/erc20-deposit.mdx';
+
+`@polygonlabs/maticjs` has three clients. Each one talks to a chain through an **adapter**, a thin wrapper around the web3 library you already use. You create the adapters first, then the client.
+
+## A first example
+
+Create a client with viem:
+
+<ClientViem />
+
+Deposit an ERC-20 token from Ethereum to Polygon:
+
+<Erc20Deposit />
+
+Every block with a file name above it is one whole file from the package's `examples/` directory. Nearly all are complete programs: each has its imports, creates its own client, and declares every value it uses, so you can copy a block into a file of your own. A block's first comment says whether it sends transactions. Blocks with no file name are not programs: they are method signatures, the shapes of types, samples of serialised errors, and the short `try` / `catch` pattern on each error's page, which shows where your own call goes.
+
+The same client with ethers is on [`ethersV6Adapter`](/tools/matic-js/reference/ethers-v6-adapter/functions/ethersV6Adapter) and [`ethersV5Adapter`](/tools/matic-js/reference/ethers-v5-adapter/functions/ethersV5Adapter), and with a browser wallet on [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter). Withdrawing is on [Bridge a token with the PoS client](/tools/matic-js/start/pos-client).
+
+## Clients
+
+| You want to | Create | Import from |
+| --- | --- | --- |
+| Move ERC-20, ERC-721 and ERC-1155 tokens and ETH between Ethereum and Polygon PoS | [`POSClient`](/tools/matic-js/reference/PoS-bridge/classes/POSClient) with [`POSClient.init`](/tools/matic-js/reference/PoS-bridge/classes/POSClient#init) | `@polygonlabs/maticjs` |
+| Move ERC-20 tokens over the Plasma bridge | [`PlasmaClient`](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient) with [`PlasmaClient.init`](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#init) | `@polygonlabs/maticjs/plasma` |
+| Delegate to validators, or run one | [`StakingClient`](/tools/matic-js/reference/Staking/classes/StakingClient) with [`StakingClient.init`](/tools/matic-js/reference/Staking/classes/StakingClient#init) | `@polygonlabs/maticjs/staking` |
+
+`POSClient` and `PlasmaClient` take two adapters: `parent` for Ethereum and `child` for Polygon. `StakingClient` takes `parent` only, because the staking contracts are on Ethereum.
+
+## Adapters
+
+Call the factory for your library once per chain and pass the results to `init`.
+
+| Your library | Factory | Import from | You give it |
+| --- | --- | --- | --- |
+| viem | [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter) | `@polygonlabs/maticjs/viem` | A viem [`PublicClient`](https://viem.sh/docs/clients/public) and, to send transactions, a [`WalletClient`](https://viem.sh/docs/clients/wallet) |
+| ethers v6 | [`ethersV6Adapter`](/tools/matic-js/reference/ethers-v6-adapter/functions/ethersV6Adapter) | `@polygonlabs/maticjs/ethers-v6` | An ethers [`Provider`](https://docs.ethers.org/v6/api/providers/#Provider) and, to send transactions, a [`Signer`](https://docs.ethers.org/v6/api/providers/#Signer) |
+| ethers v5 | [`ethersV5Adapter`](/tools/matic-js/reference/ethers-v5-adapter/functions/ethersV5Adapter) | `@polygonlabs/maticjs/ethers-v5` | An ethers v5 [`Provider`](https://docs.ethers.org/v5/api/providers/provider/) and, to send transactions, a [`Signer`](https://docs.ethers.org/v5/api/signer/) |
+
+## Parent and child
+
+Throughout the reference, **parent** is Ethereum (Sepolia on the `amoy` test network) and **child** is Polygon PoS (the Amoy testnet on `amoy`). `pos.parent.erc20(address)` is a token on Ethereum; `pos.child.erc20(address)` is the same token on Polygon, at its Polygon address. You supply both addresses; the SDK does not look up one from the other.
+
+A client for the test network, without a wallet, so it can read but not send:
+
+<ClientAmoy />
+
+## Common types
+
+These appear in many signatures. None has a page of its own.
+
+| In a signature | What it is | Example |
+| --- | --- | --- |
+| `string` where an address or hash is expected | A `0x`-prefixed hexadecimal string: an address (40 hex digits), a transaction hash (64) or call data. | `'0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0'` |
+| `bigint` amounts | A token amount in the token's base units, with no decimals applied. For an 18-decimal token, one token is `10n ** 18n`. | `1_000_000n` |
+| `'mainnet' \| 'amoy'` | Which pair of chains a client connects: `'mainnet'` is Ethereum with Polygon PoS, `'amoy'` is Sepolia with the Amoy testnet. | `'mainnet'` |
+| `'safe' \| 'finalized' \| 'latest' \| bigint` | The block a read is made at: a named block, or an exact block number. | `'safe'` |
+| [`TxOptions`](/tools/matic-js/reference/PoS-bridge/interfaces/TxOptions) | Optional per-call overrides, for the methods whose signature ends with `options`: sender, value, gas limit, fees, nonce, read block. | `{ gasLimit: 300_000n }` |
+
+## What calls return
+
+- Every method that sends a transaction returns a [`TxResult`](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult) as soon as the transaction is broadcast: `hash` is the transaction hash, and `await result.confirmed()` waits for the [`Receipt`](/tools/matic-js/reference/PoS-bridge/interfaces/Receipt).
+- Every `prepare…` method returns a [`PreparedTx`](/tools/matic-js/reference/PoS-bridge/interfaces/PreparedTx): the unsigned transaction, for you to send with your own wallet, a Safe or a batcher. The one exception is `StakingToken.preparePermit`, which returns a permit message to sign.
+- Status methods return a result that says why something has not happened yet instead of throwing: [`DepositStatus`](/tools/matic-js/reference/PoS-bridge/types/DepositStatus), [`CheckpointStatus`](/tools/matic-js/reference/PoS-bridge/types/CheckpointStatus), [`WithdrawStatus`](/tools/matic-js/reference/PoS-bridge/types/WithdrawStatus).
+- A call that fails rejects with an error: one of the SDK's named error classes, or the error of your wallet, RPC node or web3 library, unchanged. [Errors](/tools/matic-js/errors) explains how to read one and lists the SDK's classes.

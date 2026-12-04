@@ -1,3 +1,7 @@
+/**
+ * Adapter entry point.
+ * @module ethers v5 adapter
+ */
 import type { BigNumber, ContractInterface, Signer } from 'ethers-v5';
 
 import { keccak_256 as keccak256Bytes } from '@noble/hashes/sha3.js';
@@ -25,14 +29,33 @@ import { memoiseConfirmation } from '../internal/confirmation.js';
 import { bytesToHex, hexToBytes } from '../utils/bytes.js';
 
 /**
- * Constructor params for {@link EthersV5Adapter}.
+ * The ethers v5 provider and signer for one chain, passed to ethersV5Adapter.
  *
- * The provider is required (used for read calls and chain-id queries);
- * the signer is required only for `write()` / `estimateGas()` paths
- * that need an authenticated origin.
+ * You build this object yourself from an ethers v5 provider and, to send
+ * transactions, a signer. Make one per chain: one for Ethereum and one for
+ * Polygon.
+ * @group Adapter
  */
 export interface EthersV5AdapterConfig {
+  /**
+   * The ethers v5 [`Provider`](https://docs.ethers.org/v5/api/providers/provider/)
+   * for this chain, for example a `providers.JsonRpcProvider` or a
+   * `providers.Web3Provider`. Every contract read and every receipt lookup by
+   * hash goes through it, and so does the gas estimate of a write when the
+   * adapter has no `signer`. With a `signer`, the gas estimate and the wait
+   * for a sent transaction (`confirmed()`) go through the signer and the
+   * provider it is connected to.
+   */
   provider: providers.Provider;
+  /**
+   * The ethers v5 [`Signer`](https://docs.ethers.org/v5/api/signer/) that signs
+   * and sends transactions on this chain, for example a `Wallet` connected to
+   * `provider`. Leave it out for a read-only adapter. A write then rejects
+   * with its operation error, whose cause is `Web3ClientNotInitializedError`,
+   * once its gas estimate has passed: without a `gasLimit` option the SDK
+   * estimates gas first, through `provider`, and an error from that estimate
+   * reaches you as ethers threw it.
+   */
   signer?: Signer;
 }
 
@@ -71,6 +94,8 @@ export interface EthersV5AdapterConfig {
  * the consumer actually installs (see `tsup.config.ts`). This replaces
  * the old dynamic `await import('ethers')` that existed only to keep the
  * combined adapter barrel evaluable when ethers was absent.
+ * @group Adapter
+ * @hidden
  */
 export class EthersV5Adapter implements Adapter {
   /**
@@ -382,16 +407,23 @@ export class EthersV5Adapter implements Adapter {
 }
 
 /**
- * Construct an ethers-v5-backed {@link Adapter} for `POSClient.init`.
+ * Creates the adapter that connects a client to one chain through ethers v5.
  *
- * This factory is the public entry point at
- * `@polygonlabs/maticjs/ethers-v5`. Consumers pass the constructed
- * `ethersV5Adapter(...)` result as `POSClientConfig.parent` / `.child`.
+ * Use it when your application uses ethers version 5. Import it from
+ * `@polygonlabs/maticjs/ethers-v5`, call it once per chain with that chain's
+ * provider and signer, and pass the two results as `parent` (Ethereum) and
+ * `child` (Polygon) to `POSClient.init`, `PlasmaClient.init` or, with
+ * `parent` only, `StakingClient.init`. The returned {@link Adapter} has
+ * nothing you need to call yourself.
  *
- * ```ts
- * import { ethersV5Adapter } from '@polygonlabs/maticjs/ethers-v5';
- * parent: ethersV5Adapter({ provider, signer })
- * ```
+ * Example, the whole of `examples/ethers-v5/client-ethers-v5.ts`:
+ *
+ * {@includeCode ../../examples/ethers-v5/client-ethers-v5.ts}
+ *
+ * @param config - The ethers v5 provider for one chain, and the signer that
+ * sends transactions on it.
+ * @returns The adapter for that chain.
+ * @group Adapter
  */
 export function ethersV5Adapter(config: EthersV5AdapterConfig): Adapter {
   return new EthersV5Adapter(config);

@@ -1,0 +1,205 @@
+---
+title: Errors
+description: How a failed call reports what the SDK was doing and why it failed, how to inspect it, and every error class.
+---
+
+import OperationErrors from '/snippets/matic-js/error-catalog-operation.mdx';
+import ConditionErrors from '/snippets/matic-js/error-catalog-condition.mdx';
+import ErrorFunctions from '/snippets/matic-js/error-functions.mdx';
+import CatchError from '/snippets/matic-js/examples/catch-error.mdx';
+import CatchErrorEthers from '/snippets/matic-js/examples/catch-error-ethers-v6.mdx';
+import CatchErrorEthersV5 from '/snippets/matic-js/examples/ethers-v5__catch-error-ethers-v5.mdx';
+import LogErrorSafely from '/snippets/matic-js/examples/log-error-safely.mdx';
+
+A call into the SDK can fail in two ways, and they reach your `catch` differently.
+
+- **The SDK detected a problem itself**: the burn is not checkpointed yet, the wallet is on the wrong chain, a transaction sent through the viem adapter was mined and reverted. It throws one of its own named error classes, described on this page.
+- **Your wallet, your RPC node or your client library (viem, ethers) failed**: the user rejected the request, the node refused the call. The SDK does not wrap these. The error you catch is the very object that library threw, with its own class, `code` and message, and you handle it as that library documents.
+
+## Two families
+
+Every error class of the SDK extends [`VError`](https://www.npmjs.com/package/@polygonlabs/verror) and belongs to one of two families.
+
+| Family | Says | Examples |
+| --- | --- | --- |
+| **Operation error** | Which public call failed. | `DepositError`, `ExitError`, `ConfirmationError` |
+| **Condition error** | Why it failed, with typed details on `info`. | `BurnTxNotCheckpointedError`, `TransactionRevertedError`, `UnsupportedNetworkError` |
+
+A public method that detects a condition throws **one operation error whose `cause` is the condition error**. So what you catch from `completeWithdraw` when the burn is not checkpointed yet is an `ExitError`, and the `BurnTxNotCheckpointedError` is its `cause`:
+
+```json
+{
+  "name": "ExitError",
+  "message": "completeWithdraw failed: Burn transaction has not been checkpointed as yet",
+  "info": { "operation": "completeWithdraw", "mode": "write", "burnTxHash": "0xdef…" },
+  "cause": {
+    "name": "BurnTxNotCheckpointedError",
+    "message": "Burn transaction has not been checkpointed as yet",
+    "type": "burn_tx_not_checkpointed",
+    "info": { "burnTxHash": "0xdef…", "txBlockNumber": 100, "lastChildBlock": "90" }
+  }
+}
+```
+
+Three rules hold for every call:
+
+- The operation error is named for the method **you** called. A method that calls another public method still throws a single operation error, not one wrapped in another.
+- The operation error's message reads `<method> failed: <reason>`, so the reason is in the top-level message.
+- A condition error can have a `cause` of its own: the network or parser failure behind it, such as the network error that an `HttpRequestFailedError` keeps as its cause. That cause is stored as a copy with RPC `?token=` values redacted.
+
+Every operation error carries the same `info`: `operation` (the method that failed), `mode` (`'write'`, `'prepare'`, `'read'`, `'confirm'` or `'init'`) and whatever the call knew, such as `tokenAddress`, `chainId`, `transactionHash` or `burnTxHash`. Each condition error has its own `info` fields, listed on its page.
+
+## Inspect a caught error
+
+Recognise an error by its **name anywhere in the cause chain**, not with `instanceof`. Matching by name keeps working when your bundle holds two copies of the package and on an error that has been through `JSON.stringify` and back; `instanceof` does not.
+
+| You want to know | Use | Result |
+| --- | --- | --- |
+| Is this failure the SDK's at all? | `isMaticjsError(err)` | `true` when `err` or any error in its cause chain is one of the SDK's. |
+| Is a specific error in the chain? | `BurnTxNotCheckpointedError.has(err)` | `true` or `false`. Every error class has `has`. |
+| Give me that error and its details. | `TransactionRevertedError.find(err)` | The first error in the chain with that name, with `info` typed for that class, or `null`. Every error class has `find`. |
+| What was the underlying failure? | `rootCause(err)` | The error at the bottom of the chain, such as the network error. |
+| Log it without leaking an RPC token. | `sanitiseError(err)` | A copy with `token=` values in RPC URLs redacted. See [`sanitiseError`](/tools/matic-js/reference/PoS-bridge/functions/sanitiseError). |
+
+What `find` returns has these fields, the ones that survive a second package copy or a JSON round-trip:
+
+| Field | What it holds |
+| --- | --- |
+| `name` | The class name, such as `'TransactionRevertedError'`. |
+| `message` | A sentence for people. Do not branch on it. |
+| `info` | The typed details of that class. |
+| `type` | The short string identifier some condition errors also carry, such as `'burn_tx_not_checkpointed'`. Absent on the others. |
+| `cause` | The next error down the chain, when there is one. |
+
+Check for your wallet's or library's own error first, then for the SDK's. A wallet rejection, a call that would revert, a transaction that reverted or was replaced, and a network failure each reach you in the form your library gives them, so the first branches of a `catch` differ between viem, ethers version 6 and ethers version 5. There is one example per library. Each is one whole file from the package's `examples/` directory and a complete program.
+
+| What happened | viem | ethers v6 | ethers v5 |
+| --- | --- | --- | --- |
+| The request is rejected. From a wallet, as its answer to the only send request, the user cancelled and nothing is sent. Your library reports the same error for a rejection that comes from a node or a proxy, or after an earlier send request; then it is not known whether a transaction went out. [Send safely](/tools/matic-js/start/send-safely) has the cases. | viem's `UserRejectedRequestError`, inside another viem error: find it with `err.walk()` | ethers' error with code `ACTION_REJECTED` | ethers' error with code `ACTION_REJECTED`, or the wallet's own error with `code === 4001` |
+| The node refuses the call before it is sent, so nothing is sent. Before sending, the SDK reads the chain and asks your library to estimate the transaction's gas; a contract that would revert fails there, and so does a read or an estimate that the node answers with an internal error. | viem's `ContractFunctionRevertedError`, inside another viem error, together with a `CallExecutionError` or an `EstimateGasExecutionError` in the same chain: find them with `err.walk()`. viem gives this error for a revert and for an internal error of the node (code -32603) alike; its message says which. Without one of those two the revert error proves nothing: viem also builds a `ContractFunctionRevertedError` from an answer to the send itself (an internal error, code -32603, or a revert answer), and it is then not known whether the transaction went out | ethers' error with code `CALL_EXCEPTION` and no `receipt`; its `action` is `'estimateGas'` or `'call'` | ethers' error with code `UNPREDICTABLE_GAS_LIMIT` (gas estimate) or `CALL_EXCEPTION` with no `receipt` (a read) |
+| The transaction is mined and reverts. You learn this from `confirmed()`. | The SDK's `ConfirmationError` whose cause is `TransactionRevertedError` | ethers' error with code `CALL_EXCEPTION` and a `receipt` | ethers' error with code `CALL_EXCEPTION` and a `receipt` |
+| The transaction is not mined within three minutes. You learn this from `confirmed()`. | viem's `WaitForTransactionReceiptTimeoutError`; the transaction may still be mined | no limit: `confirmed()` keeps waiting | no limit: `confirmed()` keeps waiting |
+| Another transaction takes its nonce. You learn this from `confirmed()`. | The SDK's `ConfirmationError` whose cause is `TransactionReplacedError` | ethers' error with code `TRANSACTION_REPLACED` | ethers' error with code `TRANSACTION_REPLACED` |
+
+When you pass a `gasLimit` in the call's options, the SDK does not estimate gas, so a call that would revert is sent and reverts on chain instead.
+
+With viem:
+
+<CatchError />
+
+With ethers version 6:
+
+<CatchErrorEthers />
+
+With ethers version 5:
+
+<CatchErrorEthersV5 />
+
+## What to do about common failures
+
+| What happened | What you catch | How to detect it | What to do |
+| --- | --- | --- | --- |
+| A withdrawal was rejected because its burn is not checkpointed yet. | `ExitError`, with [`BurnTxNotCheckpointedError`](/tools/matic-js/errors/BurnTxNotCheckpointedError) as its cause. | `BurnTxNotCheckpointedError.has(err)` | Nothing is wrong. Poll `pos.getCheckpointStatus(burnTxHash)` until it returns `{ checkpointed: true }`, then call `completeWithdraw` again. To avoid the error, check the status before you call. |
+| A transaction was mined and reverted (viem). | `ConfirmationError` from `confirmed()`, with [`TransactionRevertedError`](/tools/matic-js/errors/TransactionRevertedError) as its cause. | `TransactionRevertedError.find(err)` | Read `info.receipt` and `info.transactionHash` to see which transaction failed; the call must be sent again once the reason is fixed. |
+| A transaction was mined and reverted (ethers). | ethers' own error with code `CALL_EXCEPTION` and a `receipt`. `isMaticjsError(err)` is `false`. | ethers v6: `isError(err, 'CALL_EXCEPTION') && err.receipt`. ethers v5: `err.code === 'CALL_EXCEPTION'` and `err.receipt` is set. | Read the receipt on the error; the call must be sent again once the reason is fixed. |
+| The node refused the call before it was sent: the contract would revert, or the node answered a read or the estimate with an internal error. Nothing was sent. | Your library's own error; see the table above. `isMaticjsError(err)` is `false`. | As in the example for your library. With viem, a revert error counts only together with a `CallExecutionError` or an `EstimateGasExecutionError` in its chain. Any other revert error, and any error whose chain holds a `TransactionExecutionError` (viem's send step, which also reads the fee and the nonce before it signs), is not this case: treat it as the row "The node could not be reached" below, as the viem example does. | Nothing was spent. Read the error's message. For an internal error of the node, try again or use another node. For a revert, find out why the contract refuses the call: for `completeWithdraw`, read `getWithdrawExitStatus`, which answers `exited: true` when the withdrawal was already completed. |
+| Another transaction took the transaction's place before it was mined (a "cancel" in the wallet, or another transaction sent with the same nonce). | viem: `ConfirmationError` from `confirmed()`, with [`TransactionReplacedError`](/tools/matic-js/errors/TransactionReplacedError) as its cause. ethers: its own error with code `TRANSACTION_REPLACED`. | viem: `TransactionReplacedError.has(err)`. ethers: as in the example for your version. | The call did not happen. Read the status of what you were doing (for a withdrawal, `getWithdrawExitStatus`), and send the call again if it is still needed. A re-send of the same call with higher fees is not this case: `confirmed()` resolves with its receipt. |
+| With viem, `confirmed()` stopped waiting: the transaction was not mined within three minutes, viem's default wait for a receipt. | viem's `WaitForTransactionReceiptTimeoutError`. `isMaticjsError(err)` is `false`. The ethers adapters set no limit, so this does not arise with them. | As in the viem example. | The transaction was sent and may still be mined. Do not send it again. Call `confirmed()` again to keep waiting, or keep the result's `hash` and look the transaction up later; [`TxResult`](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult) says which hash to use if it was re-sent with a higher fee in the meantime. |
+| The node could not be reached, or did not answer in time. | Your library's own error: viem's `HttpRequestError` or `TimeoutError`, inside another viem error; ethers' error with code `NETWORK_ERROR`, `SERVER_ERROR` or `TIMEOUT`. `isMaticjsError(err)` is `false`. | As in the example for your library. | The failure says nothing about the transaction. If it came from `confirmed()`, the transaction was sent: do not send it again, and call `confirmed()` again. If it came from the call that sends, it is not known whether a transaction went out. The same holds for any other error that your library gives to the call that sends and that no row of this table names: each example says so before it rethrows such an error. A status read shows a transaction only once it is mined, so it cannot rule out one that is pending: before you send again, make sure the account has no pending transaction, in the wallet or a block explorer, then read the status. |
+| The wallet is connected to a different chain than the call needs. | The operation error of the call, with [`UnsupportedNetworkError`](/tools/matic-js/errors/UnsupportedNetworkError) as its cause. | `UnsupportedNetworkError.find(err)` | Nothing was sent. Ask the user to switch the wallet to chain `info.expected`. |
+| A write was sent through an adapter that has no wallet or signer. | The operation error of the call, with [`Web3ClientNotInitializedError`](/tools/matic-js/errors/Web3ClientNotInitializedError) as its cause. When you pass no `gasLimit`, the gas estimate runs first, and a node that refuses it gives you your library's own error instead. | `Web3ClientNotInitializedError.has(err)` | Create the adapter with a `wallet` (viem) or `signer` (ethers). |
+| The user rejected the request in their wallet. | The wallet's or library's own error. `isMaticjsError(err)` is `false`. | Your library's rejection error; see the table above. | Treat it as a cancellation. Nothing was sent, when the rejection is the wallet's answer to the only send request; [Send safely](/tools/matic-js/start/send-safely) says when a rejection is not that. |
+| A deposit has not arrived on Polygon. | Nothing: this is a status, not an error. | `pos.getDepositStatus(depositTxHash)` | Read the `reason` on the [`DepositStatus`](/tools/matic-js/reference/PoS-bridge/types/DepositStatus). |
+
+Status reads (`getDepositStatus`, `getCheckpointStatus`, `getWithdrawStatus` and the token handles' status methods) answer with a reason instead of throwing. They reject only for invalid input, a transaction that does not exist, a deposit or burn that was mined and reverted, or a failure of your library, wallet or node.
+
+A transaction that was mined and reverted has a receipt with no logs, so the SDK finds no deposit or burn in it. `getDepositStatus` then rejects with a `BridgeStatusError` whose cause is [`StateSyncedEventNotFoundError`](/tools/matic-js/errors/StateSyncedEventNotFoundError), and the withdrawal status reads with one whose cause is [`LogNotFoundInReceiptError`](/tools/matic-js/errors/LogNotFoundInReceiptError). The hash is right in that case. Look at the transaction's status in a block explorer, and send a new deposit or burn only if it reverted. `getCheckpointStatus` reads only the transaction's block and answers for a reverted transaction as for any other. `confirmed()` rejects for a transaction that reverted, so a program that waits for the receipt before it reads a status does not meet this.
+
+## When a custom adapter returns the wrong shape
+
+[`AdapterResultMismatchError`](/tools/matic-js/errors/AdapterResultMismatchError) is different from the other condition errors: it does not describe the chain or your arguments. It means a contract read returned a value of the wrong kind for an output the ABI declares, for example a string where the ABI declares a `bool`, an array of the wrong length, or a number outside the range of the declared integer type. Its `info` names the `method`, the `field`, the `expectedType` and the `receivedType`, and it never has a `cause`.
+
+- **With your own adapter**, your `read()` returned the wrong kind of value. Return what viem or ethers produces for that output: a `bigint`, a `number` or a decimal string for an integer, a `0x` string for an address or bytes, a boolean for a `bool`, and an array for an array or for a read with several outputs.
+- **With `viemAdapter`, `ethersV6Adapter` or `ethersV5Adapter`**, it should not happen with valid data. Report it as an issue against `@polygonlabs/maticjs` with the error's `info`.
+
+## What an error serialises to
+
+Every error class has `toJSON()`, so `JSON.stringify(err)` and loggers that call it produce the shape below. The method's declared return type is `Record<string, unknown>`; these are the keys it actually returns.
+
+| Key | Present | Value |
+| --- | --- | --- |
+| `name` | Always | The class name. |
+| `message` | Always | The full message. For an operation error, `<method> failed: <reason>`. |
+| `shortMessage` | Always | The error's own message without its causes' text. For an operation error, `<method> failed`. |
+| `info` | Always | The class's details. Every `bigint` in it, such as a receipt's `blockNumber`, is a decimal string. |
+| `cause` | When the error has a cause | The cause, serialised with these same keys, nested as deep as the chain goes. A cause that is not one of the SDK's has `name`, `message`, `shortMessage` and an empty `info`. |
+| `type` | Only on the condition errors that define one | The short string identifier, such as `'burn_tx_not_checkpointed'`. |
+
+There is no `stack` key. Every `?token=` value in a URL, in any string at any depth, is replaced with `***`. An error read back with `JSON.parse` is still recognised by `isMaticjsError`, `find` and `has`; convert the decimal strings back with `BigInt(value)` where you need numbers.
+
+```json
+{
+  "name": "ConfirmationError",
+  "message": "confirmed failed: Transaction 0xabc… reverted",
+  "shortMessage": "confirmed failed",
+  "info": { "operation": "confirmed", "mode": "confirm", "transactionHash": "0xabc…" },
+  "cause": {
+    "name": "TransactionRevertedError",
+    "message": "Transaction 0xabc… reverted",
+    "shortMessage": "Transaction 0xabc… reverted",
+    "info": {
+      "transactionHash": "0xabc…",
+      "receipt": { "transactionHash": "0xabc…", "status": "reverted", "blockNumber": "123", "logs": [] }
+    }
+  }
+}
+```
+
+## Secrets in error messages
+
+Many RPC providers put an API key in the endpoint URL, as a query parameter such as `token=` or as part of the path, and an RPC error repeats that URL in its message and its fields. Removing such a key from errors is best effort. This section says what removes it and where each step stops. In it, a `token` query parameter is a `token=` that comes right after `?`, `&`, `#` or `;`, or after the encoded `%3F` or `%26`.
+
+**Errors the SDK raises.** An SDK error never holds an error thrown by viem, ethers, your wallet or your node. When the SDK creates an error, the value of each `token` query parameter in its message, its `info` and its cause becomes `***`, and `toJSON()` does the same again in every string at any depth. A `token=` anywhere else in a string, such as `invalid token=…` in a response body the SDK quotes, is kept. In a request the SDK sends to `addressIndexUrl` or `proofGenerationApiUrl`, the value of every query parameter of the URL you configured becomes `***` in the error, whatever its name; the parameters the SDK adds to a proof API request, such as `eventSignature` and `tokenIndex`, stay readable. A key in the path of a URL is kept: `https://rpc.example/v1/<key>` is shown as written.
+
+**Errors from viem, ethers, your wallet or your node** reach you unchanged, with the URL as the library wrote it. Clean them before you log them:
+
+- [`sanitiseError(err)`](/tools/matic-js/reference/PoS-bridge/functions/sanitiseError) returns a copy in which the value of each `token` query parameter becomes `***` in the message, the stack, every own field that is a string, an array or a plain object, and the whole cause chain. It does not look inside other objects a field holds, such as viem's `Headers`. The error you pass in is not changed, and a value that is not an `Error` is returned as it is. A key in the URL path, and a key under another parameter name such as `apikey=`, stay.
+- `serializeError(err)` from [`@polygonlabs/verror`](https://www.npmjs.com/package/@polygonlabs/verror) 1.2.0 or later turns an error into a plain object for a log. It acts when the error, or an error in its cause chain, is an RPC request error of viem (`HttpRequestError`, `RpcRequestError`, `TimeoutError`, `SocketClosedError` or `WebSocketRequestError`), ethers v6 or ethers v5:
+  - It reduces each `http://` or `https://` URL in the messages and fields to its origin, `https://rpc.example`, which removes a key in the path or the query.
+  - For a `ws://` or `wss://` URL it reduces only the `url` field to its origin. The message and viem's `metaMessages` keep the full URL, path and query included.
+  - It keeps that library's own fields: `status`, `code`, `details`, `metaMessages`, `url` and `headers` for viem; `code`, `info`, `response` and `request` for ethers v6; `code`, `info`, `reason`, `status`, `requestMethod`, `headers` and `url` for ethers v5.
+  - It leaves out the request headers. From the response headers it drops each one whose name carries a credential, such as `authorization`, `set-cookie` or any name containing `token`, `secret` or `api-key`, and keeps every other one.
+
+  An error of any other shape is serialised without these steps.
+
+What these steps do not remove:
+
+- A key in the path of a URL, or under a query parameter other than `token`, in an error that `serializeError` does not act on, or in one you clean only with `sanitiseError`.
+- A `token=` value that is not a query parameter, such as `invalid token=…` in a response body.
+- A key in a `ws://` or `wss://` URL in the message or `metaMessages` of a viem error.
+- A secret outside a URL in the message of an ethers v5 error. ethers v5 writes the response headers and the request body into its message, and `serializeError` changes only the URLs there, so a credential the node sends back in a response header stays in the serialised `message` and `shortMessage`.
+- A credential in a response header whose name does not mark it as one, such as a custom header that echoes the key: `serializeError` keeps it in the serialised headers.
+
+viem, ethers v6 and ethers v5 do not write request headers into their error messages or into the fields a logger serialises. If your provider accepts the key in a header, such as `Authorization`, send it there rather than in the URL. Log errors through both steps, as this example does:
+
+<LogErrorSafely />
+
+## Names as types
+
+For annotating your own code: `MaticjsErrorName` is the name of every error class as a string union, and `MATICJS_ERROR_NAMES` is the same list as a `ReadonlySet` for checking a name at runtime. Both are exported from `@polygonlabs/maticjs`.
+
+## Operation errors
+
+One per kind of public call. The `cause` is the condition error that stopped the call. The errors marked "Plasma only" below are exported from `@polygonlabs/maticjs/plasma`; all others from `@polygonlabs/maticjs`.
+
+<OperationErrors />
+
+## Condition errors
+
+What went wrong. A name that links has typed `info` fields or further guidance on its own page.
+
+<ConditionErrors />
+
+## isMaticjsError and rootCause
+
+<ErrorFunctions />

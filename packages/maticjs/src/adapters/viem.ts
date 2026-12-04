@@ -1,3 +1,7 @@
+/**
+ * Adapter entry point.
+ * @module viem adapter
+ */
 import type {
   Abi,
   Account,
@@ -30,19 +34,35 @@ import { memoiseConfirmation } from '../internal/confirmation.js';
 import { bytesToHex, hexToBytes } from '../utils/bytes.js';
 
 /**
- * Constructor params for {@link ViemAdapter}.
+ * The viem clients for one chain, passed to viemAdapter.
  *
- * Naming note: `public` is a reserved word, but JavaScript permits it as
- * an object key — viem itself uses this in tutorials and we keep parity
- * with that idiom. Consumers write `{ public: publicClient, wallet:
- * walletClient }`.
+ * You build this object yourself from clients you create with viem's
+ * `createPublicClient` and `createWalletClient`. Make one per chain: one for
+ * Ethereum and one for Polygon. `public` is required and is enough for reads
+ * and status checks; add `wallet` when you send transactions.
+ * @group Adapter
  */
 export interface ViemAdapterConfig {
+  /**
+   * The viem [`PublicClient`](https://viem.sh/docs/clients/public) for this
+   * chain, created with viem's `createPublicClient`. Every read, gas estimate
+   * and receipt lookup goes through it.
+   */
   public: PublicClient;
+  /**
+   * The viem [`WalletClient`](https://viem.sh/docs/clients/wallet) for this
+   * chain, created with viem's `createWalletClient`. It signs and sends
+   * transactions. Leave it out for a read-only adapter: a write then rejects with
+   * its operation error, whose cause is `Web3ClientNotInitializedError`. When
+   * the adapter has an `account` or the call a `from`, and no `gasLimit`
+   * option is given, the SDK estimates gas first, through `public`, and an
+   * error from that estimate reaches you as viem threw it.
+   */
   wallet?: WalletClient;
   /**
-   * Sender address used when `WriteRequest.from` is omitted. Falls back
-   * to the wallet client's bound account when both are absent.
+   * The 0x-prefixed address transactions are sent from. Needed only when the
+   * wallet client was created without an `account`; a per-call `from` option
+   * takes precedence over it.
    */
   account?: Hex;
 }
@@ -69,6 +89,8 @@ export interface ViemAdapterConfig {
  * library, so an ethers-only consumer never pulls viem in. This replaces
  * the old dynamic `await import('viem')` that existed solely to keep the
  * single combined adapter barrel evaluable when viem was absent.
+ * @group Adapter
+ * @hidden
  */
 export class ViemAdapter implements Adapter {
   /**
@@ -294,22 +316,48 @@ export class ViemAdapter implements Adapter {
 }
 
 /**
- * Construct a viem-backed {@link Adapter} for `POSClient.init`.
+ * Creates the adapter that connects a client to one chain through viem.
  *
- * This factory is the public entry point at `@polygonlabs/maticjs/viem`.
- * Consumers pass the already-constructed `viemAdapter(...)` result as
- * `POSClientConfig.parent` / `.child`, so the SDK never imports viem
- * itself — only this subpath does, and only viem consumers import it.
+ * Use it when your application uses viem. Import it from
+ * `@polygonlabs/maticjs/viem`, call it once per chain with that chain's viem
+ * clients, and pass the two results as `parent` (Ethereum) and `child`
+ * (Polygon) to `POSClient.init`, `PlasmaClient.init` or, with `parent` only,
+ * `StakingClient.init`. The returned {@link Adapter} has nothing you need to
+ * call yourself.
  *
- * ```ts
- * import { POSClient } from '@polygonlabs/maticjs';
- * import { viemAdapter } from '@polygonlabs/maticjs/viem';
- * const pos = await POSClient.init({
- *   network: 'amoy',
- *   parent: viemAdapter({ public: parentPublic, wallet: parentWallet }),
- *   child:  viemAdapter({ public: childPublic,  wallet: childWallet })
- * });
- * ```
+ * With this adapter, `confirmed()` on a sent transaction waits at most three
+ * minutes for the receipt: that is viem's default, and the adapter sets no
+ * other. After that it rejects with viem's
+ * `WaitForTransactionReceiptTimeoutError`; the transaction may still be mined,
+ * so call `confirmed()` again or look it up later by the hash you recorded,
+ * and do not send it again.
+ *
+ * Example with a private key, the whole of `examples/client-viem.ts`:
+ *
+ * {@includeCode ../../examples/client-viem.ts}
+ *
+ * Example in a browser, where the user's wallet extension signs, the whole of
+ * `examples/client-viem-browser.ts`. It takes the wallet from `window.ethereum`,
+ * switches the wallet's chain before the transaction, and sends one
+ * transaction:
+ *
+ * {@includeCode ../../examples/client-viem-browser.ts}
+ *
+ * A page can be reloaded or closed at any moment, so an application records
+ * what it has sent. The whole of `examples/client-viem-browser-withdrawal.ts`
+ * is a withdrawal done that way, at most one step each time the page is
+ * loaded. It records what it has sent in the browser's storage, and a visit
+ * that finds a step recorded does not send that step. A recorded transaction
+ * that was mined and reverted did not happen, so its record is removed and
+ * the next visit sends the step again. When the page cannot tell what became
+ * of a recorded transaction, it asks the user to look in the wallet:
+ *
+ * {@includeCode ../../examples/client-viem-browser-withdrawal.ts}
+ *
+ * @param config - The viem clients for one chain. `public` is required;
+ * `wallet` is needed to send transactions.
+ * @returns The adapter for that chain.
+ * @group Adapter
  */
 export function viemAdapter(config: ViemAdapterConfig): Adapter {
   return new ViemAdapter(config);
@@ -341,4 +389,7 @@ const stripHexPrefix = (s: string): string =>
 // Marker so unused-type imports stick around when generic narrowing
 // resolves to `never` — keeps the published .d.ts honest about the
 // accepted Chain shape.
+/**
+ * @hidden
+ */
 export type _ChainGeneric = Chain;

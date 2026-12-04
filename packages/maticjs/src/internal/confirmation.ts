@@ -8,10 +8,18 @@ import {
 } from '../errors.js';
 
 /**
- * Why the transaction at our nonce is not the one we broadcast, as every
- * supported library reports it. `'repriced'` is the same call re-sent with
- * a higher fee (a wallet's speed-up); `'cancelled'` and `'replaced'` are a
- * different transaction that consumed the nonce.
+ * Why a different transaction was mined at the nonce of a transaction the SDK sent.
+ *
+ * `'repriced'` is the same call re-sent with a higher fee (a wallet's
+ * speed-up), and `confirmed()` on the `TxResult` accepts it as your
+ * transaction. `'cancelled'` and `'replaced'` are a different transaction
+ * that used the nonce: the bridge call will never run, and `confirmed()`
+ * rejects with `TransactionReplacedError`, whose `info.reason` holds this
+ * value. Read it to tell a user-cancelled transaction from one replaced by
+ * something else.
+ * @group Bridge status
+ * @inline
+ * @category Expanded in place
  */
 export type ReplacementReason = 'repriced' | 'cancelled' | 'replaced';
 

@@ -86,22 +86,56 @@ export interface PlasmaERC20Config {
 }
 
 /**
- * Which burn to read the status of, and optionally the transaction that
- * confirmed it. Without `confirmTxHash` a checkpointed burn reads
- * `'not-confirmed'`, because nothing on chain maps a burn to its exit; that
- * answer cannot tell 'never confirmed' from 'confirmed, hash not supplied'.
+ * The argument to getWithdrawStatus: which withdrawal to look up.
+ *
+ * You build it yourself from the transaction hashes your withdrawal produced,
+ * and pass it to getWithdrawStatus on the client or on an Ethereum token
+ * handle. Without `confirmTxHash` a checkpointed burn reads `'not-confirmed'`,
+ * because an exit can only be found from its confirm transaction; that answer cannot tell
+ * 'never confirmed' from 'confirmed, hash not supplied'.
+ * @group Status
  */
 export interface PlasmaWithdrawStatusParams {
+  /** 0x-prefixed hash of the mined Polygon burn transaction: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`. */
   burnTxHash: string;
+  /** 0x-prefixed hash of the mined Ethereum confirm transaction for this burn, when you have it: `transactionHash` of the receipt from `confirmWithdraw(…).confirmed()` or `confirmWithdrawFast(…).confirmed()`. */
   confirmTxHash?: string;
 }
 
+// The runtime class is one; the views keep a call that would only throw (a
+// burn on the parent chain, a confirm on the child chain) from compiling.
 /**
- * The methods that work on a parent-chain token handle. The runtime class is
- * one; the views keep a call that would only throw (a burn on the parent
- * chain, a confirm on the child chain) from compiling.
+ * An ERC-20 token on Ethereum, on the Plasma bridge: approve, deposit, and confirm and complete a withdrawal.
+ *
+ * You do not create this yourself. You get one from a `PlasmaClient`:
+ * `plasma.parent.erc20(tokenAddress)`, with the token's address on Ethereum.
+ * Example, the whole of `examples/plasma-withdraw.ts`. Each run does one step of a
+ * withdrawal; this handle is `token`, used from the second run on.
+ * Run it again only when the transaction of the earlier run is mined: a run
+ * that starts while a confirm is pending can send a second one. On the runs
+ * after the burn, before the confirm or the payout, the example reads the
+ * account's transaction count on Ethereum and sends nothing while the node
+ * reports a pending transaction there, which stops a second send only when that
+ * node knows the pending transaction. The burn itself, on Polygon, has no such
+ * check: a run without `BURN_TX_HASH` burns again. If the pending transaction
+ * is never mined, replace it with a transaction of the same nonce and a higher
+ * fee, or cancel it the same way, from the wallet that holds the key, and run
+ * again when that one is mined. A second confirm, once the first is mined, is
+ * refused by the WithdrawManager contract, so the SDK's gas
+ * estimate fails: nothing is sent, and the error is your library's own, not an
+ * SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an
+ * `EstimateGasExecutionError`.
+ *
+ * {@includeCode ../../examples/plasma-withdraw.ts}
+ *
+ * Sending a transaction needs an adapter with a wallet or signer. Amounts are
+ * `bigint` values in the token's base units.
+ * @group Tokens
  */
-export type PlasmaParentERC20 = Pick<
+// An interface rather than a type alias so the reference lists these methods on a page of
+// their own and links the handle from PlasmaClient; it adds no members to the Pick.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface PlasmaParentERC20 extends Pick<
   PlasmaERC20,
   | 'tokenAddress'
   | 'isParent'
@@ -121,22 +155,72 @@ export type PlasmaParentERC20 = Pick<
   | 'prepareCompleteWithdraw'
   | 'getCompleteWithdrawGasLimit'
   | 'getWithdrawStatus'
->;
+> {}
 
-/** The methods that work on a child-chain token handle: the balance and the burn. */
-export type PlasmaChildERC20 = Pick<
+/**
+ * An ERC-20 token on Polygon, on the Plasma bridge: read a balance and start a withdrawal.
+ *
+ * You do not create this yourself. You get one from a `PlasmaClient`:
+ * `plasma.child.erc20(tokenAddress)`, with the token's address on Polygon.
+ * Example, the whole of `examples/plasma-withdraw.ts`. Each run does one step of a
+ * withdrawal; this handle does step 1, the burn.
+ * Run it again only when the transaction of the earlier run is mined: a run
+ * that starts while a confirm is pending can send a second one. On the runs
+ * after the burn, before the confirm or the payout, the example reads the
+ * account's transaction count on Ethereum and sends nothing while the node
+ * reports a pending transaction there, which stops a second send only when that
+ * node knows the pending transaction. The burn itself, on Polygon, has no such
+ * check: a run without `BURN_TX_HASH` burns again. If the pending transaction
+ * is never mined, replace it with a transaction of the same nonce and a higher
+ * fee, or cancel it the same way, from the wallet that holds the key, and run
+ * again when that one is mined. A second confirm, once the first is mined, is
+ * refused by the WithdrawManager contract, so the SDK's gas
+ * estimate fails: nothing is sent, and the error is your library's own, not an
+ * SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an
+ * `EstimateGasExecutionError`.
+ *
+ * {@includeCode ../../examples/plasma-withdraw.ts}
+ *
+ * Keep the hash of the burn, taken from the receipt `confirmed()` resolves
+ * with: the Ethereum handle
+ * ({@link PlasmaParentERC20}) needs it to confirm the withdrawal.
+ * @group Tokens
+ */
+// An interface for the same reason as PlasmaParentERC20.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface PlasmaChildERC20 extends Pick<
   PlasmaERC20,
   'tokenAddress' | 'isParent' | 'getBalance' | 'startWithdraw' | 'prepareStartWithdraw'
->;
+> {}
 
+/**
+ * One ERC-20 token on one side of the Plasma bridge, with the methods that move it between Ethereum and Polygon.
+ *
+ * You never create one yourself: client.parent.erc20(address) returns an
+ * Ethereum handle and client.child.erc20(address) a Polygon handle. A method
+ * called on the wrong chain rejects with `AllowedOnRootError` or
+ * `AllowedOnChildError`. Every write has a prepare sibling that returns the
+ * unsigned transaction instead of sending it.
+ * @group Tokens
+ * @hidden
+ */
 export class PlasmaERC20 {
+  /** The 0x-prefixed address of this token's contract on the handle's chain. */
   readonly tokenAddress: Hex;
+  /**
+   * True for an Ethereum handle (from client.parent), false for a Polygon handle (from client.child).
+   * @hidden
+   */
   readonly isParent: boolean;
   private readonly caller: ContractCaller<typeof PlasmaChildERC20ABI>;
   /** Only on a child token that is the native-token contract. */
   private readonly nativeCaller: ContractCaller<typeof PlasmaMRC20ABI> | undefined;
   private readonly bridge: PlasmaBridgeServices;
 
+  /**
+   * Creates a token handle. Do not call it yourself; use client.parent.erc20 or client.child.erc20, which supply the configuration.
+   * @param config - Supplied by the client.
+   */
   constructor(config: PlasmaERC20Config) {
     this.tokenAddress = config.tokenAddress;
     this.isParent = config.isParent;
@@ -157,7 +241,15 @@ export class PlasmaERC20 {
       : undefined;
   }
 
-  /** ERC-20 `balanceOf(userAddress)` on whichever chain this handle is on. */
+  /**
+   * Reads an account's balance of this token on the handle's chain.
+   *
+   * Use it to check that an account holds enough: on Ethereum before a
+   * deposit, on Polygon before a withdrawal. When the SDK detects a problem it rejects with a `TokenReadError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @param userAddress - 0x-prefixed address of the account to read.
+   * @param options - Optional read overrides; only `blockTag` is used.
+   * @returns The balance, in the token's base units.
+   */
   async getBalance(userAddress: string, options?: ContractCallerOptions): Promise<bigint> {
     return withOperation({
       error: TokenReadError,
@@ -172,8 +264,13 @@ export class PlasmaERC20 {
   }
 
   /**
-   * `allowance(userAddress, DepositManager)`: what the deposit can pull.
-   * Parent chain only.
+   * Reads how much of this token the Plasma deposit contract may take from an account.
+   *
+   * A deposit needs this allowance to be at least the amount; raise it with
+   * {@link approve}. When the SDK detects a problem it rejects with a `TokenReadError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @param userAddress - 0x-prefixed address of the token owner on Ethereum.
+   * @param options - Optional read overrides; only `blockTag` is used.
+   * @returns The allowance granted to the DepositManager contract, in the token's base units.
    */
   async getAllowance(userAddress: string, options?: ContractCallerOptions): Promise<bigint> {
     return withOperation({
@@ -192,10 +289,16 @@ export class PlasmaERC20 {
     });
   }
 
+  // The spender is fixed: a Plasma deposit pulls through the manager, not
+  // through a predicate, so there is nothing to choose.
   /**
-   * Approve the `DepositManager` to pull `amount`. The spender is fixed: a
-   * Plasma deposit pulls through the manager, not through a predicate, so
-   * there is nothing to choose. Parent chain only.
+   * Sends an ERC-20 approval that lets the Plasma deposit contract take tokens for a deposit.
+   *
+   * Do this before {@link deposit}. The spender is always the DepositManager
+   * contract. When the SDK detects a problem it rejects with an `ApproveError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async approve(amount: bigint, options: ContractCallerOptions = {}): Promise<TxResult> {
     return withOperation({
@@ -214,7 +317,12 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Same as {@link approve} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the approve transaction without sending it, for a smart wallet, batcher or your own signer.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
+   */
   async prepareApprove(amount: bigint, options: ContractCallerOptions = {}): Promise<PreparedTx> {
     return withOperation({
       error: ApproveError,
@@ -232,7 +340,12 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Convenience wrapper: `approve(2^256 - 1, …)`. */
+  /**
+   * Sends an approval of the largest possible amount, so later deposits need no new approval.
+   * It is {@link approve} with 2^256 - 1.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+   */
   async approveMax(options: ContractCallerOptions = {}): Promise<TxResult> {
     return withOperation({
       error: ApproveError,
@@ -246,7 +359,11 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Same as {@link approveMax} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the approveMax transaction without sending it, for a smart wallet, batcher or your own signer.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
+   */
   async prepareApproveMax(options: ContractCallerOptions = {}): Promise<PreparedTx> {
     return withOperation({
       error: ApproveError,
@@ -261,9 +378,14 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Deposit `amount` of the token to `userAddress` on the child chain, through
-   * `DepositManager.depositERC20ForUser`. The manager must be approved first.
-   * Parent chain only.
+   * Sends a deposit that moves this token from Ethereum to an account on Polygon.
+   *
+   * The Plasma deposit contract must already be approved for at least the
+   * amount (see {@link approve}). When the SDK detects a problem it rejects with a `DepositError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param userAddress - 0x-prefixed address that receives the tokens on Polygon.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async deposit(
     amount: bigint,
@@ -289,7 +411,13 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Same as {@link deposit} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the deposit transaction without sending it, for a smart wallet, batcher or your own signer.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param userAddress - 0x-prefixed address that receives the tokens on Polygon.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
+   */
   async prepareDeposit(
     amount: bigint,
     userAddress: string,
@@ -315,20 +443,28 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Burn `amount` on the child chain to start a withdrawal. Child chain only.
+   * Sends a burn of this token on Polygon, the first step of a withdrawal to Ethereum.
    *
-   * On the native-token contract the burn is `withdraw(amount)` with `amount`
-   * attached as value, and the contract reverts on any other value. An absent
-   * `options.value` is therefore set to `amount`, an equal one is sent as is,
-   * and a different one throws `NativeBurnValueMismatchError` before anything
-   * is estimated or sent. Any other child token's `withdraw` is payable and
-   * keeps whatever value is sent with it, so a non-zero `options.value` throws
-   * `ChildBurnValueNotAllowedError` before anything is estimated or sent; an
-   * absent or zero value burns with `options` passed through untouched.
+   * Keep the burn's hash, taken from the receipt `confirmed()` resolves with
+   * (see {@link TxResult}): you pass it to confirmWithdraw on the
+   * Ethereum handle once the burn is checkpointed, and to getWithdrawStatus.
+   * When the SDK detects a problem it rejects with a `WithdrawStartError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   *
+   * Leave `options.value` unset. For the Polygon native token (address
+   * `0x0000000000000000000000000000000000001010`) the SDK attaches the amount
+   * as the transaction's value itself; a `value` that differs from `amount`
+   * is refused with `NativeBurnValueMismatchError` as the cause of the
+   * `WithdrawStartError`. For any other token a non-zero `value` is refused
+   * with `ChildBurnValueNotAllowedError` as the cause of the
+   * `WithdrawStartError`, because the token contract would keep it. Both are
+   * refused before anything is sent.
    *
    * The account that burns is the only one that can confirm the exit, from
-   * the same address on the parent chain, and the bridge accepts one exit per
+   * the same address on Ethereum, and the bridge accepts one exit per
    * burn transaction. See {@link prepareStartWithdraw} before batching burns.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`. `value` (wei) is handled as described above.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async startWithdraw(amount: bigint, options: ContractCallerOptions = {}): Promise<TxResult> {
     return withOperation({
@@ -350,14 +486,19 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Same as {@link startWithdraw} but returns the unsigned `{ to, data, value? }`.
+   * Builds the startWithdraw burn transaction without sending it, for a smart wallet, batcher or your own signer.
+   *
+   * The `value` rules of {@link startWithdraw} apply.
    *
    * **Send each burn in its own transaction.** The bridge identifies an exit
    * by the burn's block and its transaction's position in that block, so it
    * accepts one exit per burn transaction: a second burn batched into the
-   * same transaction can never be confirmed on the parent chain. The sender
-   * must also be able to send from the same address on the parent chain,
+   * same transaction can never be confirmed on Ethereum. The sender
+   * must also be able to send from the same address on Ethereum,
    * because the confirm is accepted only from the account that burned.
+   * @param amount - Amount in the token's base units (for an 18-decimal token, 1 token is 10n ** 18n).
+   * @param options - Optional overrides; only `value` is used, under the `value` rules of {@link startWithdraw}. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Polygon.
    */
   async prepareStartWithdraw(
     amount: bigint,
@@ -386,11 +527,17 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Confirm a burn: build its exit payload locally from RPC and queue the exit
-   * through the burn-only predicate. Returns the transaction to pass as
-   * `confirmTxHash` to `getWithdrawStatus`. The burn's block must already be
-   * checkpointed. Send it from the account that made the burn; the predicate
-   * starts the exit only for that account. Parent chain only.
+   * Sends the Ethereum transaction that proves a Polygon burn and queues its exit, the second step of a withdrawal.
+   *
+   * The exit proof is built from your RPC providers. Call it once
+   * getWithdrawStatus reports `'not-confirmed'` for the burn and you have not
+   * confirmed it yet. Send it from the account that made the burn; the exit is
+   * started only for that account. Keep the confirm's hash, taken from the
+   * receipt `confirmed()` resolves with, and pass it as
+   * `confirmTxHash` to getWithdrawStatus. When the SDK detects a problem it rejects with an `ExitError`, whose cause names the condition; an error from the wallet, the node or your web3 library is rethrown unchanged.
+   * @param burnTxHash - 0x-prefixed hash of the mined Polygon burn transaction: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async confirmWithdraw(
     burnTxHash: string,
@@ -414,7 +561,13 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Same as {@link confirmWithdraw} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the confirmWithdraw transaction without sending it, for a smart wallet, batcher or your own signer.
+   * The exit proof is built from your RPC providers.
+   * @param burnTxHash - 0x-prefixed hash of the mined Polygon burn transaction: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
+   */
   async prepareConfirmWithdraw(
     burnTxHash: string,
     options: ContractCallerOptions = {}
@@ -438,11 +591,16 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Same as {@link confirmWithdraw} but takes the exit payload from the proof
-   * API. Throws `ProofApiNotSetError` when the client was built without a
-   * `proofGenerationApiUrl`; if the API is configured and then fails, the
-   * payload is built locally instead. Send it from the account that made the
-   * burn; the predicate starts the exit only for that account.
+   * Sends the same confirm as confirmWithdraw, but gets the exit proof from the proof-generation API.
+   *
+   * Use it to avoid building the proof from your own RPC providers. It
+   * rejects with an `ExitError` whose cause is `ProofApiNotSetError` when the
+   * client was created without a `proofGenerationApiUrl`; if the API is set and then fails, the proof is
+   * built from RPC instead. Send it from the account that made the burn; the
+   * exit is started only for that account.
+   * @param burnTxHash - 0x-prefixed hash of the mined Polygon burn transaction: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async confirmWithdrawFast(
     burnTxHash: string,
@@ -466,7 +624,13 @@ export class PlasmaERC20 {
     });
   }
 
-  /** Same as {@link confirmWithdrawFast} but returns the unsigned `{ to, data, value? }`. */
+  /**
+   * Builds the confirmWithdrawFast transaction without sending it, for a smart wallet, batcher or your own signer.
+   * The exit proof comes from the proof-generation API.
+   * @param burnTxHash - 0x-prefixed hash of the mined Polygon burn transaction: `transactionHash` of the receipt from `startWithdraw(…).confirmed()`.
+   * @param options - Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
+   */
   async prepareConfirmWithdrawFast(
     burnTxHash: string,
     options: ContractCallerOptions = {}
@@ -490,14 +654,17 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Process this token's exit queue, which pays out every exit whose waiting
-   * period has ended, yours included. Parent chain only.
+   * Sends the Ethereum transaction that pays out queued exits for this token, the last step of a withdrawal.
    *
-   * The queue to process is the one the exit was queued under. A native-token
-   * burn queues under the legacy MATIC token even though it pays POL, so a
-   * handle for the POL token processes the MATIC queue; any other token
-   * processes its own. Gas, and what happens when nothing is queued, are those
-   * of `PlasmaClient.processExits`.
+   * Call it once getWithdrawStatus reports `'ready-to-process'`. It processes
+   * this token's whole exit queue, paying out every exit whose waiting period
+   * has ended, yours included. A Polygon native-token burn queues under the
+   * MATIC token even though it pays out POL, so a handle for the POL token
+   * processes the MATIC queue; any other token processes its own. Gas, and
+   * the `ExitError` caused by `ExitQueueEmptyError` when nothing is queued,
+   * are as for {@link PlasmaClient.processExits}.
+   * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
    */
   async completeWithdraw(options: ContractCallerOptions = {}): Promise<TxResult> {
     return withOperation({
@@ -519,7 +686,7 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Same as {@link completeWithdraw} but returns the unsigned `{ to, data, value? }`.
+   * Builds the completeWithdraw transaction without sending it, for a smart wallet, batcher or your own signer.
    *
    * **The sender MUST set the transaction's gas limit to at least
    * {@link getCompleteWithdrawGasLimit}.** The result carries no gas, and a
@@ -528,6 +695,8 @@ export class PlasmaERC20 {
    * loop needs more than that at its start and stops silently, without
    * reverting, when it has less, so a transaction sized by the estimate alone
    * succeeds and processes nothing.
+   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` is checked against the least the contract's exit loop needs and is not part of the transaction returned; `from` and the other fields are ignored.
+   * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
    */
   async prepareCompleteWithdraw(options: ContractCallerOptions = {}): Promise<PreparedTx> {
     return withOperation({
@@ -548,25 +717,27 @@ export class PlasmaERC20 {
     });
   }
 
+  // The value is computed by the same code the write runs, so the two agree.
   /**
-   * The gas limit {@link completeWithdraw} sends when you pass no `gasLimit`:
-   * the node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every exit in
-   * this token's queue, capped at `MAX_PROCESS_EXITS_GAS_LIMIT`. Use it as the
-   * gas limit of a transaction you send from {@link prepareCompleteWithdraw}.
-   * Parent chain only. A POL handle reads the MATIC queue, as
-   * `completeWithdraw` does.
+   * Returns the gas limit to set on a completeWithdraw transaction that you send yourself.
    *
-   * **The sender MUST set at least this value.** The contract's exit loop
-   * stops silently, without reverting, once the gas left falls to its
-   * `ON_FINALIZE_GAS_LIMIT`. A wallet's own estimate is the gas the run used,
+   * It is the limit {@link completeWithdraw} uses when you pass no `gasLimit`:
+   * the node's estimate plus 350,000 gas for every exit in this token's
+   * queue, and never more than 16,000,000. Use it as the gas limit of a
+   * transaction you send from {@link prepareCompleteWithdraw}. A POL handle
+   * reads the MATIC queue, as `completeWithdraw` does.
+   *
+   * **The sender MUST set at least this value.** The contract pays out exits
+   * one after another and stops, without reverting, once the gas left falls
+   * to a threshold the contract sets (300,000 gas in the contract's source). A wallet's own estimate is the gas the run used,
    * not the gas left the loop needs when it starts, so a transaction sized by
    * that estimate alone succeeds and processes nothing.
    *
-   * The value is computed by the same code the write runs, so the two agree.
-   * It estimates as `options.from`, or as the adapter's signer; pass `from`
-   * when the adapter has neither. Throws `ExitQueueEmptyError`, as
+   * Rejects with an `ExitError` whose cause is `ExitQueueEmptyError`, as
    * `completeWithdraw` does, when nothing is queued. A failure from your
    * library, wallet or RPC reaches you unchanged.
+   * @param options - Optional overrides; only `from` and `value` are used, for the gas estimate. `from` is the 0x-prefixed sender to estimate as; the viem adapter needs it when it has no account.
+   * @returns The gas limit, in gas units.
    */
   async getCompleteWithdrawGasLimit(options: ContractCallerOptions = {}): Promise<bigint> {
     return withOperation({
@@ -588,18 +759,22 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Where a burn stands on the exit path, as `{ exited: true }` or
-   * `{ exited: false, reason }`. Pass the transaction `confirmWithdraw`
-   * returned as `confirmTxHash`: without it a checkpointed burn reads
-   * `'not-confirmed'`, because nothing on chain maps a burn to its exit, even
+   * Reads how far a Plasma withdrawal has got, from its Polygon burn to the final payout on Ethereum.
+   *
+   * The answer is `{ exited: true }` or `{ exited: false, reason }`; poll it to
+   * know when to confirm and when to complete. Pass the mined confirm transaction's
+   * hash (`transactionHash` of the receipt from `confirmWithdraw(…).confirmed()`)
+   * as `confirmTxHash`: without it a checkpointed burn reads
+   * `'not-confirmed'`, because an exit can only be found from its confirm transaction, even
    * when the exit was already processed; that answer cannot tell 'never
    * confirmed' from 'confirmed, hash not supplied'. If you lost the hash, do
    * not call `confirmWithdraw` again (a new confirm for an exit that already
-   * exists reverts): find the confirm transaction and pass its hash.
+   * exists is refused by the contract): find the confirm transaction and
+   * pass its hash.
    * `{ exited: true }` means the exit was processed (its exit token is gone),
    * not that the payout succeeded in full.
    *
-   * Known limit: a chain reorganisation on the parent chain in the short
+   * Known limit: a chain reorganisation on Ethereum in the short
    * window between the exit's processing and this read can make the answer
    * briefly stale.
    * A node that is behind the block of the confirm transaction answers
@@ -607,13 +782,15 @@ export class PlasmaERC20 {
    * processed or its waiting period has ended; a later read from a node that
    * has caught up answers correctly.
    *
-   * A `confirmTxHash` that did not start an exit for this burn rejects with
-   * `ExitNotStartedError`, and so does a burn whose receipt has no Plasma
-   * `Withdraw` log (a PoS burn passed by mistake) with
-   * `LogNotFoundInReceiptError`. Both arrive as the `cause` of the
-   * `BridgeStatusError` this method rejects with; find them with
+   * A `confirmTxHash` that did not start an exit for this burn makes this
+   * method reject with a `BridgeStatusError` whose cause is
+   * `ExitNotStartedError`. A burn whose receipt has no Plasma `Withdraw` log
+   * (a burn that was mined and reverted, or a PoS burn passed by mistake)
+   * makes it reject with a `BridgeStatusError` whose cause is
+   * `LogNotFoundInReceiptError`. Find them with
    * `ExitNotStartedError.find(err)` and `LogNotFoundInReceiptError.find(err)`.
-   * Parent chain only.
+   * @param params - The burn's transaction hash, and the confirm's transaction hash when you have it; see {@link PlasmaWithdrawStatusParams}.
+   * @returns Where the withdrawal stands; see {@link PlasmaWithdrawStatus}.
    */
   async getWithdrawStatus(params: PlasmaWithdrawStatusParams): Promise<PlasmaWithdrawStatus> {
     return withOperation({

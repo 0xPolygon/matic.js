@@ -1,0 +1,53 @@
+---
+title: Bridge a token with the PoS client
+description: Create a POSClient, deposit an ERC-20 token from Ethereum to Polygon, and withdraw it back.
+---
+
+import ClientEthers from '/snippets/matic-js/examples/client-ethers-v6.mdx';
+import ClientViem from '/snippets/matic-js/examples/client-viem.mdx';
+import Deposit from '/snippets/matic-js/examples/erc20-deposit.mdx';
+import DepositReplay from '/snippets/matic-js/examples/deposit-replay.mdx';
+import WithdrawComplete from '/snippets/matic-js/examples/withdraw-complete.mdx';
+import Withdraw from '/snippets/matic-js/examples/erc20-withdraw.mdx';
+
+[`POSClient`](/tools/matic-js/reference/PoS-bridge/classes/POSClient) is the entry point for the PoS bridge. You create it once with `POSClient.init`, giving it an adapter for Ethereum (`parent`) and one for Polygon (`child`). Token operations are on handles the client gives you: `pos.parent.erc20(address)` for the token on Ethereum and `pos.child.erc20(address)` for the same token on Polygon. [`ERC721`](/tools/matic-js/reference/PoS-bridge/interfaces/ERC721) and [`ERC1155`](/tools/matic-js/reference/PoS-bridge/interfaces/ERC1155) handles work the same way.
+
+Every code block on this page is one whole file from the package's `examples/` directory, named above the block. Each is a complete program that creates its own client, so the client code is repeated in each. The deposit and the withdrawal send transactions, so they need a funded wallet.
+
+## Create the client
+
+With viem:
+
+<ClientViem />
+
+With ethers version 6, only the adapters differ:
+
+<ClientEthers />
+
+For ethers version 5 see [`ethersV5Adapter`](/tools/matic-js/reference/ethers-v5-adapter/functions/ethersV5Adapter). For a browser wallet see [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter). The rest of this page uses viem; the calls on the client and its handles are the same with any adapter.
+
+You need the token's contract address on each chain. The SDK does not look the pair up: use the address the token's issuer or a block explorer gives for Ethereum and for Polygon.
+
+## Deposit from Ethereum to Polygon
+
+Approve the bridge, deposit, then poll the status until the tokens have arrived. A deposit arrives on Polygon without another transaction from you, after Polygon has synced it from Ethereum. This page gives no time for that; the status tells you when the deposit has arrived, and the example stops checking after an hour. If Polygon could not deliver it, the status says so, and the second example below retries the delivery.
+
+<Deposit />
+
+When the status of a deposit is `'delivery-failed'`, Polygon received the deposit and could not deliver it to the token contract. A replay, a transaction on Polygon, retries the delivery. This example takes the deposit's hash from the environment. Run it again only when the transaction it sent is mined: a run that starts while that transaction is pending can send a second one. Before it sends the replay, the example reads the account's transaction count on Polygon and sends nothing while the node reports a pending transaction there, which stops a second send only when that node knows the pending transaction. If the pending transaction is never mined, replace it with a transaction of the same nonce and a higher fee, or cancel it the same way, from the wallet that holds the key, and run again when that one is mined. Once the status reads the deposit as delivered, `replayDeposit` sends nothing: the call ends with a `DepositError` whose cause is `DepositNotReplayableError`. While the status still lags behind a replay that is mined, a second replay fails at the SDK's gas estimate when the contract refuses it: nothing is sent, and the error is your library's own, not an SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an `EstimateGasExecutionError`.
+
+<DepositReplay />
+
+See [`ERC20`](/tools/matic-js/reference/PoS-bridge/interfaces/ERC20) and [`DepositStatus`](/tools/matic-js/reference/PoS-bridge/types/DepositStatus).
+
+## Withdraw from Polygon to Ethereum
+
+A withdrawal has two transactions: a burn on Polygon, and, once that burn is covered by a checkpoint on Ethereum, an exit on Ethereum. An exit can only be proved once a checkpoint covers the burn. Polygon's [documentation](https://docs.polygon.technology/pos/how-to/bridging/ethereum-polygon/matic-to-ethereum/) says: "Checkpoints are submitted to Ethereum roughly every 30 minutes." This SDK promises no time; the status tells you when the burn is covered. The example waits in one run; an application normally saves the burn's hash and checks again later. The hash to save is the one from the receipt that `confirmed()` resolves with: when a wallet re-sends a transaction with a higher fee, the transaction that is mined has a new hash, and [`TxResult`](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult) explains which hash is which.
+
+<Withdraw />
+
+An application that saved the burn's hash completes the withdrawal in a later run. This example reads the hash from the environment, checks the status, and sends the exit when the burn is checkpointed. Run it again only when the transaction it sent is mined: a run that starts while that transaction is pending can send a second one. Before it sends the exit, the example reads the account's transaction count on Ethereum and sends nothing while the node reports a pending transaction there, which stops a second send only when that node knows the pending transaction. If the pending transaction is never mined, replace it with a transaction of the same nonce and a higher fee, or cancel it the same way, from the wallet that holds the key, and run again when that one is mined. Do not send a second exit for the same burn. When the SDK's gas estimate for an exit fails because the contract refuses the call, nothing is sent and the error is your library's own, not an SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an `EstimateGasExecutionError`.
+
+<WithdrawComplete />
+
+See [`WithdrawStatus`](/tools/matic-js/reference/PoS-bridge/types/WithdrawStatus). When a call fails, see [Errors](/tools/matic-js/errors).

@@ -1,0 +1,30 @@
+[
+  {
+    "file": "send-safely.ts",
+    "reason": "The one complete recording program; the Send safely page exists to show it whole."
+  },
+  {
+    "file": "client-viem-browser-withdrawal.ts",
+    "reason": "The browser withdrawal with a way out of every state; shown second on viemAdapter, under the short browser example."
+  },
+  {
+    "file": "client-viem-browser.ts",
+    "reason": "Short flow, but a browser needs the wallet provider declaration, the connect call and the chain switch on top of the two adapters."
+  },
+  {
+    "file": "catch-error.ts",
+    "reason": "One branch per kind of failure; the page it is on is about telling them apart."
+  },
+  {
+    "file": "catch-error-ethers-v6.ts",
+    "reason": "As catch-error.ts, for ethers v6."
+  },
+  {
+    "file": "ethers-v5/catch-error-ethers-v5.ts",
+    "reason": "As catch-error.ts, for ethers v5."
+  },
+  {
+    "file": "plasma-withdraw.ts",
+    "reason": "Three steps with a status read between them, and the guard that keeps a run from sending a second confirm."
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@polygonlabs/maticjs": ["../../src/index.ts"],
+      "@polygonlabs/maticjs/viem": ["../../src/adapters/viem.ts"],
+      "@polygonlabs/maticjs/ethers-v6": ["../../src/adapters/ethers-v6.ts"],
+      "@polygonlabs/maticjs/ethers-v5": ["../../src/adapters/ethers-v5.ts"],
+      "@polygonlabs/maticjs/plasma": ["../../src/plasma/index.ts"],
+      "@polygonlabs/maticjs/staking": ["../../src/staking/index.ts"],
+      "@polygonlabs/maticjs/abi": ["../../src/abi/index.ts"],
+      "ethers": ["../../node_modules/ethers-v5/lib/index.d.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

@@ -815,28 +815,55 @@ throws its own `ACTION_REJECTED` error and discards the wallet's error, so
 no `4001` is left to read. Check for `code === 'ACTION_REJECTED'` as well
 if you support ethers v5 wallets.
 
-### Redacting RPC tokens before logging
+### Secrets in error messages
 
-Many RPC endpoints carry auth tokens in their URL query string, and
-upstream fetch errors interpolate that URL into the error message.
-Before handing any SDK (or web3-library) error to your logger, run it
-through `sanitiseError` — it deep-walks the message, stack, structured
-`info`, and the whole `cause` chain, replacing `token=<value>` with
-`token=***` without mutating the original:
+Many RPC providers put an API key in the endpoint URL, as a query parameter
+such as `token=` or as part of the path, and an RPC error repeats that URL.
+Removing such a key from errors is best effort. A `token` query parameter
+below is a `token=` right after `?`, `&`, `#` or `;`.
+
+- Errors the SDK raises have the value of each `token` query parameter
+  replaced with `***` in their message, `info` and cause, and again in
+  every string of `toJSON()`. A `token=` elsewhere in a string, such as
+  `invalid token=…` in a quoted response body, is kept. Requests to
+  `addressIndexUrl` and `proofGenerationApiUrl` show every query value of
+  the URL you configured as `***`; the parameters the SDK adds to a proof
+  API request stay readable. A key in the URL path is kept.
+- Errors from viem, ethers, your wallet or your node reach you unchanged.
+  `sanitiseError(err)` returns a copy with each `token` query parameter
+  value replaced, down the whole cause chain; it keeps a key in the path and
+  under any other parameter name. `serializeError(err)` from
+  [`@polygonlabs/verror`](https://www.npmjs.com/package/@polygonlabs/verror)
+  1.2.0 or later reduces every `http://` and `https://` URL in a viem,
+  ethers v6 or ethers v5 RPC request error to its origin, which also removes
+  a key in the path, and leaves out request headers and credential-named
+  response headers.
+- Not removed: a key in the path or under another parameter name in an error
+  `serializeError` does not act on; a key in a `ws://` or `wss://` URL in a
+  viem error's message and `metaMessages`; a credential in a response header
+  that ethers v5 writes into its message (it stays in the serialised
+  `message` and `shortMessage`); and one in a response header whose name
+  does not mark it as a credential.
+
+Send the key in a request header when your provider accepts one: viem and
+ethers do not write request headers into their error messages or into the
+fields a logger serialises. Before logging, pass every error through both:
 
 ```ts
+import { serializeError } from '@polygonlabs/verror';
+
 import { sanitiseError } from '@polygonlabs/maticjs';
 
-catch (err) {
-  logger.error({ err: sanitiseError(err) }, 'bridge call failed');
+try {
+  await pos.parent.erc20(tokenAddress).getBalance(holder);
+} catch (err) {
+  console.error(JSON.stringify(serializeError(sanitiseError(err))));
 }
 ```
 
-The SDK's own errors never embed an unredacted token in the first
-place, and `@polygonlabs/verror`/`@polygonlabs/logger` users get
-additional automatic redaction of recognised ethers/viem fetch-error
-shapes at serialisation time — `sanitiseError` is the logging-stack-
-agnostic layer that covers everything else.
+The "Secrets in error messages" section of the
+[Errors page](https://github.com/0xPolygon/matic.js/blob/master/packages/maticjs/docs/reference/tools/matic-js/errors.mdx)
+has the details and a complete example (`examples/log-error-safely.ts`).
 
 ## Documentation
 

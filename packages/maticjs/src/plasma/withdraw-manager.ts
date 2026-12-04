@@ -32,6 +32,7 @@ import { ContractCaller } from '../internal/contract-caller.js';
  * from a simulation also undercounts: it measures a run that already has
  * enough gas to reach the end. The default limit is therefore the estimate
  * plus this allowance for every exit in the queue, not the estimate alone.
+ * @hidden
  */
 export const PROCESS_EXITS_GAS_PER_EXIT = 350_000n;
 
@@ -43,6 +44,7 @@ export const PROCESS_EXITS_GAS_PER_EXIT = 350_000n;
  * Ethereum's cap is 2^24 = 16,777,216 gas (EIP-7825); this value sits just
  * below it. A long queue is processed over several calls, since each call
  * handles as many exits as its gas allows.
+ * @hidden
  */
 export const MAX_PROCESS_EXITS_GAS_LIMIT = 16_000_000n;
 
@@ -58,6 +60,7 @@ export const MAX_PROCESS_EXITS_GAS_LIMIT = 16_000_000n;
  * The floor is `ON_FINALIZE_GAS_LIMIT` plus 30,000, below the smallest limit
  * that works, so the SDK never rejects a limit that can work. It is a lower
  * bound, not a sufficient limit: see {@link PlasmaWithdrawManager.processExits}.
+ * @hidden
  */
 export const PRE_LOOP_GAS_ALLOWANCE = 30_000n;
 
@@ -126,7 +129,7 @@ export class PlasmaWithdrawManager {
    * Process the queued exits of `tokens`: one token calls `processExits`,
    * several call `processExitsBatch`.
    *
-   * Throws `ExitQueueEmptyError` before anything is sent when no token has
+   * Throws an `ExitError` caused by `ExitQueueEmptyError` before anything is sent when no token has
    * a queued exit (an empty `tokens` list included), because such a
    * transaction would spend gas and change nothing.
    *
@@ -140,7 +143,7 @@ export class PlasmaWithdrawManager {
    *
    * **Gas floor.** A `gasLimit` you pass is used exactly as given, except
    * that one below `ON_FINALIZE_GAS_LIMIT + 30_000n` throws
-   * `ExitGasLimitTooLowError` before anything is sent. The contract's loop
+   * an `ExitError` caused by `ExitGasLimitTooLowError` before anything is sent. The contract's loop
    * runs only while `gasleft() > ON_FINALIZE_GAS_LIMIT`, so a limit that
    * cannot get the loop started completes successfully and processes nothing.
    *
@@ -224,8 +227,8 @@ export class PlasmaWithdrawManager {
    * It runs the write's own computation, not a copy of it, so the two cannot
    * drift. Like the write it estimates as `options.from` (or the adapter's
    * signer); pass `from` when the adapter has neither. Throws
-   * `ExitQueueEmptyError`, as the write does, when no token has a queued
-   * exit. A node, transport or library failure reaches you unchanged.
+   * an `ExitError` caused by `ExitQueueEmptyError`, as the write does, when
+   * no token has a queued exit. A node, transport or library failure reaches you unchanged.
    */
   async getProcessExitsGasLimit(
     { tokens }: { tokens: readonly Hex[] },
