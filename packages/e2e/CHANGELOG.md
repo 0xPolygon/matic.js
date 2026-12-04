@@ -1,5 +1,14 @@
 # @polygonlabs/maticjs-e2e
 
+## 0.0.2
+
+### Patch Changes
+
+- [#503](https://github.com/0xPolygon/matic.js/pull/503) [`68400ed`](https://github.com/0xPolygon/matic.js/commit/68400ed1296eba6925c744f96357ee08ddfb00b9) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Adds a Plasma ERC-20 deposit and withdrawal cycle to the end-to-end test tier, run through the viem, ethers v5 and ethers v6 adapters against the local devnet.
+
+- Updated dependencies [[`c3309c9`](https://github.com/0xPolygon/matic.js/commit/c3309c91e6a99633e6a774359333ed7184499bc5), [`d82bf61`](https://github.com/0xPolygon/matic.js/commit/d82bf6171fab9a9d59358731864df4e8da41cfa4), [`b51c7cc`](https://github.com/0xPolygon/matic.js/commit/b51c7cc489a886b5004ab2b556218b3488d899db), [`39ea665`](https://github.com/0xPolygon/matic.js/commit/39ea66594a280586d7a0436dd409606b653e0b27), [`b5bacc1`](https://github.com/0xPolygon/matic.js/commit/b5bacc16545d2fad12c2b52f35dbbf092dad11ef), [`c4e34dc`](https://github.com/0xPolygon/matic.js/commit/c4e34dcbdeb0479af98ee2e4a4c544d63d03168b), [`f453767`](https://github.com/0xPolygon/matic.js/commit/f4537676a956a2f8b88e707c9169eb042a6296c8)]:
+  - @polygonlabs/maticjs@4.1.0
+
 ## 0.0.1
 
 ### Patch Changes

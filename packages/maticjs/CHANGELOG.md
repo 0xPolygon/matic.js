@@ -1,5 +1,119 @@
 # @polygonlabs/maticjs
 
+## 4.1.0
+
+### Minor Changes
+
+- [#512](https://github.com/0xPolygon/matic.js/pull/512) [`c3309c9`](https://github.com/0xPolygon/matic.js/commit/c3309c91e6a99633e6a774359333ed7184499bc5) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Export the `ReadRequest` and `WriteRequest` types from the package root, so an adapter you write yourself can name the requests its `read` and `write` receive.
+
+  Every public class, method, field and type has a documentation comment that says what it is, where you get one and when you need it, which editors show on hover. The README describes how API keys in RPC URLs are kept out of error messages, and where that stops.
+
+- [#503](https://github.com/0xPolygon/matic.js/pull/503) [`d82bf61`](https://github.com/0xPolygon/matic.js/commit/d82bf6171fab9a9d59358731864df4e8da41cfa4) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Add the Plasma bridge at `@polygonlabs/maticjs/plasma`, so ERC-20 tokens, including native POL, can be withdrawn through Plasma with the same viem, ethers v5 or ethers v6 adapters as the PoS bridge.
+
+  ## What you can do
+
+  `PlasmaClient.init` takes a `parent` and a `child` adapter. Token handles come from `plasma.parent.erc20(address)` and `plasma.child.erc20(address)`, with the same call shapes as the PoS bridge's.
+  - `approve`, `approveMax` and `deposit` move tokens from Ethereum to Polygon.
+  - A withdrawal is `startWithdraw` (burn on the child chain), `confirmWithdraw` or `confirmWithdrawFast` (queue the exit on the parent chain once a checkpoint covers the burn), and `completeWithdraw` (pay out after the exit's waiting period).
+  - `plasma.processExits({ tokens })` pays out the exit queues of several tokens in one transaction.
+  - `getWithdrawStatus({ burnTxHash, confirmTxHash? })` answers `{ exited: true }` or `{ exited: false, reason }`, where `reason` is `'pending'`, `'not-checkpointed'`, `'not-confirmed'`, `'in-exit-window'` or `'ready-to-process'`, so you know what the withdrawal is waiting for. `{ exited: true }` means the exit was processed, not that the payout succeeded in full. Without `confirmTxHash` a checkpointed burn reads `'not-confirmed'` even if its exit was already processed, so keep the confirm hash.
+  - Every write has a `prepareXxx` sibling that returns the unsigned `{ to, data, value? }` for smart wallets and batchers.
+  - `plasma.getProcessExitsGasLimit({ tokens })` and `plasma.parent.erc20(address).getCompleteWithdrawGasLimit()` return the gas limit the SDK's own `processExits` and `completeWithdraw` would send. A prepared payout transaction carries no gas, and a wallet's own estimate is too low for the contract's exit loop, which then stops without paying out and without reverting. Set the transaction's gas limit to at least the value these return.
+  - `confirmWithdrawFast` takes the exit payload from a proof-generation API when you set `proofGenerationApiUrl`.
+  - `PlasmaClient.init` accepts `chainIds` and `rootChainDefaultBlock`, as `POSClient.init` does.
+  - The Plasma contracts' ABIs are exported from `@polygonlabs/maticjs/plasma/abi` as `PlasmaDepositManagerABI`, `PlasmaWithdrawManagerABI`, `PlasmaExitNFTABI`, `PlasmaPriorityQueueABI`, `PlasmaMRC20ABI`, `PlasmaChildERC20ABI` and `PlasmaERC20PredicateABI`. `@polygonlabs/maticjs/abi` does not export them; `RootChainABI`, which both bridges use, stays there.
+  - `PlasmaClient.init` takes `addresses` as the seven Plasma addresses (`PlasmaAddresses`), and `plasma.getAddresses()` returns that same type. The Plasma client reads and validates only the Plasma entries of the address index, so `NetworkAddresses` and `pos.getAddresses()` are unchanged. If a refresh of the index lacks a Plasma entry, the client keeps serving the last good addresses and calls `onAddressRefreshError`.
+  - The compiler rejects calls that cannot work. `plasma.parent.erc20()` returns `PlasmaParentERC20` and `plasma.child.erc20()` returns `PlasmaChildERC20`, each listing only the methods valid on that chain (the burn on the child; deposits, approvals, confirms, payouts and `getWithdrawStatus` on the parent). `PlasmaClientConfig` rejects `addressIndexUrl`, `addressTTLMs` and `onAddressRefreshError` beside `addresses`, which skips the index.
+  - The errors only Plasma raises (`ExitNotStartedError`, `ExitQueueEmptyError`, `ExitGasLimitTooLowError`, `NativeBurnValueMismatchError`, `ChildBurnValueNotAllowedError`) and the Plasma event topics (`PlasmaEventSignature`) are exported from `@polygonlabs/maticjs/plasma`. `isMaticjsError` and `MATICJS_ERROR_NAMES` from any entry recognise them.
+  - Reason and status types have importable names: `CheckpointRangeInvalidReason`, `ExitNotStartedReason`, `ReplacementReason` and `FailedStateSyncRecord` are new exports, and `WithdrawNotExitedReason` and `PlasmaWithdrawNotExitedReason` are built from `CheckpointNotReachedReason`. Their values are unchanged.
+
+  ```ts
+  import { createPublicClient, createWalletClient, http } from 'viem';
+  import { mainnet, polygon } from 'viem/chains';
+  import { privateKeyToAccount } from 'viem/accounts';
+  import { PlasmaClient } from '@polygonlabs/maticjs/plasma';
+  import { viemAdapter } from '@polygonlabs/maticjs/viem';
+
+  const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
+
+  const plasma = await PlasmaClient.init({
+    network: 'mainnet',
+    parent: viemAdapter({
+      public: createPublicClient({ chain: mainnet, transport: http(process.env.PARENT_RPC) }),
+      wallet: createWalletClient({
+        account,
+        chain: mainnet,
+        transport: http(process.env.PARENT_RPC)
+      })
+    }),
+    child: viemAdapter({
+      public: createPublicClient({ chain: polygon, transport: http(process.env.CHILD_RPC) }),
+      wallet: createWalletClient({
+        account,
+        chain: polygon,
+        transport: http(process.env.CHILD_RPC)
+      })
+    })
+  });
+
+  const { PolToken } = await plasma.getAddresses();
+  const nativeToken = '0x0000000000000000000000000000000000001010';
+
+  // Burn POL on the child chain.
+  const burn = await plasma.child.erc20(nativeToken).startWithdraw(10n ** 18n);
+  await burn.confirmed();
+
+  // Once a checkpoint covers the burn, queue the exit on the parent chain.
+  const pol = plasma.parent.erc20(PolToken);
+  const confirm = await pol.confirmWithdraw(burn.hash);
+  await confirm.confirmed();
+
+  // After the exit's waiting period, pay out the queue.
+  const status = await pol.getWithdrawStatus({
+    burnTxHash: burn.hash,
+    confirmTxHash: confirm.hash
+  });
+  if (!status.exited && status.reason === 'ready-to-process') {
+    await (await pol.completeWithdraw()).confirmed();
+  }
+  ```
+
+  ## Things to know
+  - The gas limit's floor is read from the contract. If the contract answers without that value the SDK uses 300,000; a network or RPC failure on that read reaches you unchanged.
+  - A successful `completeWithdraw` receipt does not prove your exit was processed: the contract stops without reverting when it runs low on gas or reaches an exit that is not yet due. Check `getWithdrawStatus`.
+  - Without a `gasLimit`, the SDK sizes the limit as the node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every queued exit, capped at `MAX_PROCESS_EXITS_GAS_LIMIT`; both are exported from `@polygonlabs/maticjs/plasma`. A `gasLimit` too low for the contract's loop to start is refused with `ExitGasLimitTooLowError`, whose `info.minimum` is the floor.
+  - Send `confirmWithdraw` and `confirmWithdrawFast` from the account that made the burn; the contract starts the exit only for that account. `completeWithdraw` and `processExits` can be sent from any account, and each exit pays its owner.
+  - The bridge accepts one exit per burn transaction, so never batch two burns into one transaction: the second can never be confirmed. A contract wallet must exist at the same address on Ethereum to confirm its own burn.
+  - ERC-721 tokens, `depositEther`, `transfer`, and MoreVP and challenge exits are not included. See `MIGRATION.md` if you are coming from `@maticnetwork/maticjs-plasma`.
+
+- [#513](https://github.com/0xPolygon/matic.js/pull/513) [`b5bacc1`](https://github.com/0xPolygon/matic.js/commit/b5bacc16545d2fad12c2b52f35dbbf092dad11ef) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - The type of `pos.parent` and `pos.child` is now exported as `TokenHandleFactory`, and the Plasma client's `parent` and `child` as `PlasmaTokenHandleFactory`.
+
+  `TokenNamespace`, the previous name of the PoS type, is deprecated and remains an alias of `TokenHandleFactory`, so code that imports it keeps compiling. Use `TokenHandleFactory` in new code.
+
+  `PlasmaTokenNamespace` has no alias: the Plasma entry point is new in this release, so no earlier release exports that name.
+
+- [#507](https://github.com/0xPolygon/matic.js/pull/507) [`c4e34dc`](https://github.com/0xPolygon/matic.js/commit/c4e34dcbdeb0479af98ee2e4a4c544d63d03168b) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Contract reads are now validated against each contract's ABI, and a value that does not match fails with the new `AdapterResultMismatchError`. The SDK's own contract calls are also checked against the ABIs at compile time.
+
+  The transactions the SDK builds are byte-for-byte the same, and no existing API changes. Six things you could observe do change:
+  - **A malformed read now fails cleanly.** When a custom adapter returns a value that does not match the contract's ABI, the call rejects with the new `AdapterResultMismatchError`, exported from the package root. Its `info` names the `method`, the `field` (`<method>.<output name>`, or `<method>.<index>` when the ABI leaves the output unnamed), the `expectedType` the ABI declares and the `receivedType`, and it never has a `cause`. Its message says what was returned, for which output, what the ABI declares and what to do: a custom adapter is told what its `read()` must return, and a mismatch from the viem, ethers v5 or ethers v6 adapter, which should not happen with valid data, is to be reported as an issue against `@polygonlabs/maticjs`. Before, such a value could surface as a `TypeError`, a `SyntaxError` or a different SDK error, or be used as it was. A read now returns the same value on viem, ethers v5 and ethers v6, and a boolean read, such as an exists or approval check, accepts only a real boolean. The 4.0 staking reads that threw `BridgeEventDecodeFailedError` for a result that did not match the ABI now throw `AdapterResultMismatchError`; `BridgeEventDecodeFailedError` is still thrown for event, log, address-index and other on-chain or HTTP data that does not decode.
+  - **Some SDK errors no longer follow a malformed read.** `InvalidTokenTypeError`, `UntrustedPredicateError`, `InvalidHexStringError` (from the deposit-status read), `ExitQueueEmptyError`, `ExitGasLimitTooLowError` and `BurnTxNotCheckpointedError` could previously surface because a contract returned malformed data; they now surface as `AdapterResultMismatchError` in that case. Each is still thrown for its real condition, which is unchanged.
+  - **A custom `Adapter` sees a `bigint` for a few arguments.** Nothing on the wire changes (the calldata is identical on all three libraries), but `ReadRequest.args` and `WriteRequest.args` now carry a `bigint` where they carried a string or a number: the checkpoint id passed to the root chain's `headerBlocks` (three call sites), the index passed to an ERC-721 `tokenOfOwnerByIndex`, the `v` of the staking permit, and the amount passed to the gas swapper's `swapAndBridge`.
+  - **An ERC-721 index or a permit `v` that is not an integer is rejected up front.** `getTokenIdAtIndexForUser` and the staking `delegateWithPermit` and `prepareDelegateWithPermit` now reject a value that is not a non-negative safe integer (a fraction, `NaN`, `Infinity`, a negative number, or one past `Number.MAX_SAFE_INTEGER`) with `InvalidNumericValueError` before any request is sent. Before, the value was passed to the web3 library, which either failed with its own error or encoded a different number.
+  - **The gas swapper checks its deposit amount.** `depositWithGas` and `prepareDepositWithGas` now reject a deposit amount that is not `0x`-prefixed hex with `InvalidHexStringError`; before, it ended in a native error or was sent as it was.
+  - **The `caller` members are no longer exposed.** `rootChainManager.caller`, `rootChain.caller` and the gas swapper's `caller` were marked `@internal` and documented as not part of the public API. They are now private: they are no longer part of the typed API. If you were reaching through them, call the contract with your own client and the ABIs from `@polygonlabs/maticjs/abi`.
+
+### Patch Changes
+
+- [#504](https://github.com/0xPolygon/matic.js/pull/504) [`b51c7cc`](https://github.com/0xPolygon/matic.js/commit/b51c7cc489a886b5004ab2b556218b3488d899db) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - The slow exit path now uses the proof-generation API's checkpoint lookup when `proofGenerationApiUrl` is set
+
+  The API's `block-included` endpoint returns `start` and `end` as ethers BigNumber JSON (`{"type":"BigNumber","hex":"0x…"}`), which the client rejected as "not a number". Every slow-path exit (`completeWithdraw`, or `buildExitPayload` with `isFast` false) then logged a warning and looked the checkpoint up on-chain instead. The results were correct, but the API never helped. The client now accepts that shape alongside plain numbers and numeric strings. Responses that are genuinely malformed are still rejected, with the same warning and on-chain fallback.
+
+- [#503](https://github.com/0xPolygon/matic.js/pull/503) [`39ea665`](https://github.com/0xPolygon/matic.js/commit/39ea66594a280586d7a0436dd409606b653e0b27) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Passing a full bridge address index as `addresses` to `StakingClient.init` is deprecated and will be removed in the next major version. Pass the three staking addresses (`StakeManager`, `MaticToken`, `PolToken`) instead. Nothing changes in this release: both forms are accepted and behave as before.
+
+- [#511](https://github.com/0xPolygon/matic.js/pull/511) [`f453767`](https://github.com/0xPolygon/matic.js/commit/f4537676a956a2f8b88e707c9169eb042a6296c8) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Raise the minimum `@polygonlabs/verror` dependency to `^1.2.1` so installs pick up its credential redaction for RPC errors
+
+  `@polygonlabs/verror` 1.2.1 reduces every URL in a serialised RPC error to its origin, including keys carried in the URL path and WebSocket URLs, never copies request headers or bodies, and keeps request bodies and credential-named response headers out of the messages of ethers v5 and viem errors. It reaches the fetch error nested inside an ethers v5 contract revert and covers more viem error classes. Consumers that already resolve 1.2.1 see no change; consumers whose lockfile pins an earlier version receive it on the next install. The public API is unchanged.
+
 ## 4.0.0
 
 ### Major Changes
