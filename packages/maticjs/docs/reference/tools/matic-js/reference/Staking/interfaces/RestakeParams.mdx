@@ -38,13 +38,13 @@ const confirm = async ({ label, tx }: { label: string; tx: TxResult }): Promise<
   await tx.confirmed();
 };
 
-// The stake manager takes the stake and the Heimdall fee from your POL, so approve both.
+// stakeFor takes the stake and one Heimdall fee from your POL, and the top-up a second fee.
 const stakeManager = staking.stakeManager;
 const minDeposit = await stakeManager.getMinDeposit();
 const heimdallFee = await stakeManager.getMinHeimdallFee();
 await confirm({
   label: 'approval',
-  tx: await staking.pol.approveStakeManager({ amount: minDeposit + heimdallFee })
+  tx: await staking.pol.approveStakeManager({ amount: minDeposit + 2n * heimdallFee })
 });
 
 // The signer's public key: 64 bytes, the uncompressed key without its leading 04 byte.
