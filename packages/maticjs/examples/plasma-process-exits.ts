@@ -25,6 +25,7 @@ const plasma = await PlasmaClient.init({
 
 // Name the tokens, by their addresses on Ethereum. The exits pay out in the order they
 // were queued, and the gas limit grows with the number of exits in the queue.
+// A burn of Polygon's native token is queued under the MATIC token on Ethereum, not POL.
 const exits = await plasma.processExits({
   tokens: ['0x<address of the token on Ethereum>']
 });

@@ -32,6 +32,7 @@ console.log('commission change sent:', commission.hash);
 await commission.confirmed();
 
 // The new signer's public key: 64 bytes, the uncompressed key without its leading 04 byte.
+// The contract refuses ('Not allowed') a change within signerUpdateLimit epochs of the last one.
 const signer = await staking.stakeManager.updateSigner({
   validatorId,
   signerPubkey: process.env.NEW_SIGNER_PUBKEY as `0x${string}`

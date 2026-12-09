@@ -15,7 +15,7 @@ Example, the whole of `examples/staking-validator.ts`:
 // Sends transactions: it needs a funded wallet, so it is compiled and not run.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { privateKeyToAccount, publicKeyToAddress } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 
 import type { TxResult } from '@polygonlabs/maticjs';
@@ -47,8 +47,9 @@ await confirm({
   label: 'approval',
   tx: await staking.pol.approveStakeManager({ amount: minDeposit + 2n * heimdallFee })
 });
-
-// The signer's public key: 64 bytes, the uncompressed key without its leading 04 byte.
+// The signer's public key (64 bytes, uncompressed, without its leading 04 byte) and address.
+const signerPubkey = process.env.SIGNER_PUBKEY as `0x${string}`;
+const signerAddress = publicKeyToAddress(`0x04${signerPubkey.slice(2)}`);
 await confirm({
   label: 'stake',
   tx: await stakeManager.stakeFor({
@@ -56,20 +57,19 @@ await confirm({
     amount: minDeposit,
     heimdallFee,
     acceptDelegation: true,
-    signerPubkey: process.env.SIGNER_PUBKEY as `0x${string}`
+    signerPubkey
   })
 });
-
-// The stake manager assigns the validator id once the stake is mined. Then add the
-// accrued rewards to the stake, and top up the Heimdall fee.
+// The stake manager assigns the validator id once the stake is mined; add the rewards to the stake.
 const validatorId = await stakeManager.getValidatorId({ user: account.address });
 await confirm({
   label: 'restake',
   tx: await stakeManager.restake({ validatorId, amount: 0n, stakeRewards: true })
 });
+// The fee is credited to the signer, which pays for the validator's transactions on Heimdall.
 await confirm({
   label: 'heimdall fee',
-  tx: await stakeManager.topUpHeimdallFee({ user: account.address, heimdallFee })
+  tx: await stakeManager.topUpHeimdallFee({ user: signerAddress, heimdallFee })
 });
 ```
 
