@@ -1,0 +1,86 @@
+---
+title: "Migrate from 3.x"
+description: "What changes when you move from @maticnetwork/maticjs 3.x to @polygonlabs/maticjs 4.x: the package, the client setup, amounts, method names, status reads and errors."
+---
+
+import CatchError from '/snippets/matic-js/examples/catch-error.mdx';
+import ClientViem from '/snippets/matic-js/examples/client-viem.mdx';
+import Erc20Deposit from '/snippets/matic-js/examples/erc20-deposit.mdx';
+import PlasmaClient from '/snippets/matic-js/examples/plasma-client.mdx';
+
+Version 4.x of Matic.js is published as `@polygonlabs/maticjs`. Versions up to 3.x are published as `@maticnetwork/maticjs` and receive no new releases. The bridge contracts are the same; the SDK around them is different. This page lists the changes you meet first and shows the 4.x code for each. The full list of renamed and removed methods is in [MIGRATION.md](https://github.com/0xPolygon/matic.js/blob/master/packages/maticjs/MIGRATION.md) in the matic.js repository.
+
+## Install the new package
+
+```diff
+-pnpm remove @maticnetwork/maticjs @maticnetwork/maticjs-ethers @maticnetwork/maticjs-web3
++pnpm add @polygonlabs/maticjs
++# plus your existing peer:
++pnpm add viem      # or ethers (v5 or v6)
+```
+
+4.x ships ES modules only and requires Node.js 22.12 or later. It covers the PoS bridge, the Plasma bridge and PoS staking. The zkEVM client is not part of 4.x, because the Polygon zkEVM network has reached end of life.
+
+## Create the client with an adapter
+
+In 3.x you called `use()` with a plugin package and passed raw providers to `new POSClient().init(...)`. In 4.x you wrap your own viem or ethers client with an adapter factory and pass the adapter to the static `POSClient.init`. There is no global state to set up.
+
+| 3.x plugin | 4.x adapter | Import from |
+| --- | --- | --- |
+| `@maticnetwork/maticjs-ethers` (built on ethers `^5.5.1`) | [`ethersV5Adapter`](/tools/matic-js/reference/ethers-v5-adapter/functions/ethersV5Adapter) | `@polygonlabs/maticjs/ethers-v5` |
+| none | [`ethersV6Adapter`](/tools/matic-js/reference/ethers-v6-adapter/functions/ethersV6Adapter) | `@polygonlabs/maticjs/ethers-v6` |
+| none | [`viemAdapter`](/tools/matic-js/reference/viem-adapter/functions/viemAdapter) | `@polygonlabs/maticjs/viem` |
+| `@maticnetwork/maticjs-web3` | none: 4.x has no web3.js adapter | |
+
+A complete 4.x client with viem:
+
+<ClientViem />
+
+## Use bigint amounts and the parent and child handles
+
+Every amount is a native `bigint`, in place of `BN`, ethers v5 `BigNumber`, strings and numbers. Token handles come from `pos.parent` for Ethereum and `pos.child` for Polygon, in place of the boolean second argument of 3.x.
+
+| 3.x | 4.x |
+| --- | --- |
+| `client.erc20(token, true)` | `pos.parent.erc20(token)` |
+| `client.erc20(token)` | `pos.child.erc20(token)` |
+| `erc20.deposit(new BN('1000000'), userAddress)` | `erc20.deposit(1_000_000n, userAddress)` |
+| `erc20.withdrawStart(amount)` | `erc20.startWithdraw(amount)` |
+| `erc20.withdrawExit(burnTxHash)` | `erc20.completeWithdraw(burnTxHash)` |
+| `erc20.withdrawExitFaster(burnTxHash)` | `erc20.completeWithdrawFast(burnTxHash)` |
+| `erc20.depositEther(amount, userAddress)` | `pos.depositEther(amount, userAddress)` |
+| `setProofApi(url)` | `proofGenerationApiUrl` in [`POSClientConfig`](/tools/matic-js/reference/PoS-bridge/interfaces/POSClientConfig) |
+
+ERC-721 and ERC-1155 handles follow the same renames. A write returns a [`TxResult`](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult): read `hash` at once and wait for the receipt with `confirmed()`, in place of `getTransactionHash()` and `getReceipt()`.
+
+A complete 4.x ERC-20 deposit:
+
+<Erc20Deposit />
+
+## Status methods
+
+3.x returned a boolean from its status checks. 4.x returns a status object: the field is `true` when the step is done, and otherwise a `reason` says why not.
+
+| 3.x | 4.x | 4.x result |
+| --- | --- | --- |
+| `pos.isDeposited(depositTxHash)` | [`pos.getDepositStatus(depositTxHash)`](/tools/matic-js/reference/PoS-bridge/classes/POSClient#getdepositstatus) | `{ deposited: true }` or `{ deposited: false, reason }` |
+| `pos.isCheckPointed(burnTxHash)` | [`pos.getCheckpointStatus(burnTxHash)`](/tools/matic-js/reference/PoS-bridge/classes/POSClient#getcheckpointstatus) | `{ checkpointed: true }` or `{ checkpointed: false, reason }` |
+| `erc20.isWithdrawExited(burnTxHash)` | [`erc20.getWithdrawExitStatus(burnTxHash)`](/tools/matic-js/reference/PoS-bridge/interfaces/ERC20) | `{ exited: true }` or `{ exited: false, reason }` |
+
+Where 3.x code tested `await erc20.isWithdrawExited(burnTxHash)`, test `(await erc20.getWithdrawExitStatus(burnTxHash)).exited`. The values `reason` can take are listed on [`DepositStatus`](/tools/matic-js/reference/PoS-bridge/types/DepositStatus), [`CheckpointStatus`](/tools/matic-js/reference/PoS-bridge/types/CheckpointStatus) and [`WithdrawStatus`](/tools/matic-js/reference/PoS-bridge/types/WithdrawStatus).
+
+## Handle errors by class
+
+3.x threw plain objects with a `type` string, such as `'burn_tx_not_checkpointed'`. 4.x throws `Error` classes. A public method rejects with an operation error, such as `ExitError` from `completeWithdraw`, whose cause is the condition the SDK detected, such as `BurnTxNotCheckpointedError`. Test for the condition with its static `has` method: `BurnTxNotCheckpointedError.has(err)` in place of `err.type === 'burn_tx_not_checkpointed'`. Errors from your wallet, node or web3 library reach you unchanged, as in 3.x.
+
+<CatchError />
+
+[Errors](/tools/matic-js/errors) explains the model and lists every error class with what to do about it.
+
+## Plasma and staking are subpaths of the same package
+
+The Plasma bridge is imported from `@polygonlabs/maticjs/plasma` and staking from `@polygonlabs/maticjs/staking`. They replace the `@maticnetwork/maticjs-plasma` and `@maticnetwork/maticjs-staking` plugins and take adapters in the same way as `POSClient`.
+
+<PlasmaClient />
+
+See [Use the Plasma client](/tools/matic-js/start/plasma-client) and [Use the staking client](/tools/matic-js/start/staking-client).
