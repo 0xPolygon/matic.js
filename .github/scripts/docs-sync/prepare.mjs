@@ -47,6 +47,23 @@ const git = ({ cwd, args }) => {
   return result.stdout;
 };
 
+export const DEFAULT_BASE_REF = 'origin/master';
+
+/**
+ * Whether the tag's commit is reachable from `baseRef`, the default branch.
+ * Exit 1 means "not an ancestor"; any other failure (a missing ref, a tag that
+ * does not resolve) throws, because reading it as "not an ancestor" would hide
+ * a broken checkout behind a plausible refusal.
+ */
+export const isOnBaseBranch = ({ cwd, tag, baseRef }) => {
+  const result = spawnSync('git', ['merge-base', '--is-ancestor', `${tag}^{commit}`, baseRef], {
+    cwd
+  });
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new Error(`git merge-base failed for ${tag}: ${result.stderr.toString('utf8').trim()}`);
+};
+
 export const resolveOutDir = ({ out }) =>
   out === undefined ? mkdtempSync(join(tmpdir(), 'docs-sync-out-')) : resolve(out);
 
@@ -101,6 +118,9 @@ const parseArgs = ({ argv }) => {
     } else if (arg === '--target') {
       i += 1;
       args.target = argv[i];
+    } else if (arg === '--base-ref') {
+      i += 1;
+      args.baseRef = argv[i];
     } else if (arg === '--dry-run') {
       args.dryRun = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -112,11 +132,12 @@ const parseArgs = ({ argv }) => {
   return args;
 };
 
-const HELP = `Usage: node prepare.mjs [--out DIR] [--target X.Y.Z] [--dry-run]
+const HELP = `Usage: node prepare.mjs [--out DIR] [--target X.Y.Z] [--base-ref REF] [--dry-run]
 
 Reads packages/maticjs/docs/reference/{${FOLDERS.join(',')}} and docs.json at the tag of
 the highest stable ${TAG_PREFIX}X.Y.Z (or --target) and writes manifest.json and files/ to DIR.
-Run it in a clone that has the tags. It changes nothing in the repository.
+Only a tag whose commit is reachable from REF (default ${DEFAULT_BASE_REF}) can be the target.
+Run it in a clone that has the tags and that branch. It changes nothing in the repository.
 `;
 
 const setOutputs = ({ values }) => {
@@ -139,7 +160,12 @@ export const main = () => {
   const dryRun = args.dryRun === true || process.env.DOCS_SYNC_DRY_RUN === 'true';
   const out = resolveOutDir({ out: args.out });
 
-  const { version, tag } = resolveTarget({ tags: listTags({ cwd }), requested });
+  const baseRef = args.baseRef ?? process.env.DOCS_SYNC_BASE_REF ?? DEFAULT_BASE_REF;
+  const { version, tag } = resolveTarget({
+    tags: listTags({ cwd }),
+    requested,
+    isReleased: (candidate) => isOnBaseBranch({ cwd, tag: candidate, baseRef })
+  });
   const commit = git({ cwd, args: ['rev-parse', '--verify', `${tag}^{commit}`] })
     .toString('utf8')
     .trim();

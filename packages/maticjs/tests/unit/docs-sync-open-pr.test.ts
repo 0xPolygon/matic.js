@@ -49,6 +49,9 @@ interface Pr {
   body: string;
   draft: boolean;
   head: string;
+  // The head commit as GitHub reports it: the branch's current head while the
+  // pull request is open, the commit it had when it was closed afterwards.
+  headSha: string;
   reviewers: string[];
 }
 
@@ -165,6 +168,14 @@ class DocsRepo {
     };
   }
 
+  /** Closes a pull request the way GitHub does: its head is frozen at the commit it had. */
+  close({ number }: { number: number }) {
+    const pr = this.prs.find((item) => item.number === number);
+    if (!pr) throw new Error(`no pull request ${number}`);
+    pr.headSha = this.refs.get(pr.head) ?? pr.headSha;
+    pr.state = 'closed';
+  }
+
   /** The object the script receives as `github`. */
   api() {
     const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
@@ -209,7 +220,12 @@ class DocsRepo {
       },
       pulls: {
         list: async (p: { head: string }) => ({
-          data: this.prs.filter((pr) => p.head.endsWith(`:${pr.head}`))
+          data: this.prs
+            .filter((pr) => p.head.endsWith(`:${pr.head}`))
+            .map((pr) => {
+              if (pr.state === 'open') pr.headSha = this.refs.get(pr.head) ?? pr.headSha;
+              return { ...pr, head: { ref: pr.head, sha: pr.headSha } };
+            })
         }),
         create: async (p: { title: string; body: string; head: string; draft: boolean }) => {
           const pr: Pr = {
@@ -219,6 +235,7 @@ class DocsRepo {
             body: p.body,
             draft: p.draft,
             head: p.head,
+            headSha: this.refs.get(p.head) ?? '',
             reviewers: []
           };
           this.prs.push(pr);
@@ -496,9 +513,10 @@ describe('open-pr.cjs', () => {
     await run({ repo, out: makeArtifact({ dryRun: true }) });
     expect([...repo.refs.keys()].sort()).to.deep.equal(['docs/matic-js-sync-dryrun', 'main']);
     expect(repo.prs[0]?.title).to.match(/^\[dry run\] docs\(matic-js\): sync/);
+    expect(repo.prs[0]?.reviewers).to.deep.equal([]);
   });
 
-  it('leaves a branch alone that holds a commit that is not the bot’s', async () => {
+  it('fails the run, leaving the branch alone, when it holds a commit that is not the bot’s', async () => {
     await run({ repo, out: makeArtifact() });
     const bot = repo.refs.get(BRANCH) ?? '';
     const human = repo.addCommit({
@@ -509,18 +527,72 @@ describe('open-pr.cjs', () => {
     repo.refs.set(BRANCH, human);
     const core = await run({ repo, out: makeArtifact({ version: '4.2.0' }) });
     expect(repo.refs.get(BRANCH)).equal(human);
-    expect(core.warnings.join('\n')).to.include('not the bot');
+    expect(core.failures.join('\n')).to.include('not the bot');
+    expect(core.failures.join('\n')).to.include(`delete the branch ${BRANCH}`);
   });
 
-  it('leaves a branch alone whose pull request was closed', async () => {
+  it('fails the run, leaving the branch alone, when its pull request was closed', async () => {
     await run({ repo, out: makeArtifact() });
     const head = repo.refs.get(BRANCH);
-    const [pr] = repo.prs;
-    if (pr) pr.state = 'closed';
+    repo.close({ number: 1 });
     const core = await run({ repo, out: makeArtifact({ version: '4.2.0' }) });
     expect(repo.refs.get(BRANCH)).equal(head);
-    expect(core.warnings.join('\n')).to.include('is closed');
+    expect(core.failures.join('\n')).to.include('pull request #1 is closed');
+    expect(core.failures.join('\n')).to.include(`delete the branch ${BRANCH}`);
     expect(repo.prs).lengthOf(1);
+  });
+
+  it('is not stopped by an old pull request of the same branch name whose head is another commit', async () => {
+    // The first sync was merged and its branch deleted; GitHub still lists
+    // that pull request for the name when the branch is made again.
+    await run({ repo, out: makeArtifact() });
+    repo.close({ number: 1 });
+    repo.refs.delete(BRANCH);
+    const core = await run({ repo, out: makeArtifact({ version: '4.2.0' }) });
+    expect(core.failures).to.deep.equal([]);
+    expect(repo.prs.map((pr) => [pr.number, pr.state])).to.deep.equal([
+      [1, 'closed'],
+      [2, 'open']
+    ]);
+    expect(repo.prs[1]?.title).to.include('4.2.0');
+    // And a branch that is still there, bot-only, with only such an old pull
+    // request, is finished and not skipped.
+    repo.close({ number: 2 });
+    const stale = repo.refs.get(BRANCH) ?? '';
+    repo.refs.set(
+      BRANCH,
+      repo.addCommit({
+        parent: repo.refs.get('main') ?? null,
+        author: BOT,
+        files: new Map(repo.files({ ref: 'main' }))
+      })
+    );
+    expect(repo.refs.get(BRANCH)).not.equal(stale);
+    const again = await run({ repo, out: makeArtifact({ version: '4.3.0' }) });
+    expect(again.failures).to.deep.equal([]);
+    expect(repo.prs.at(-1)).to.include({ number: 3, state: 'open' });
+  });
+
+  it('finishes a branch that a run left without a pull request, and fails if it is not the bot’s', async () => {
+    await run({ repo, out: makeArtifact() });
+    repo.prs.length = 0;
+    const core = await run({ repo, out: makeArtifact() });
+    expect(core.failures).to.deep.equal([]);
+    expect(repo.prs).lengthOf(1);
+    expect(repo.prs[0]).to.include({ state: 'open', draft: true });
+
+    repo.prs.length = 0;
+    repo.refs.set(
+      BRANCH,
+      repo.addCommit({
+        parent: repo.refs.get(BRANCH) ?? null,
+        author: 'someone',
+        files: new Map(repo.files({ ref: BRANCH }))
+      })
+    );
+    const refused = await run({ repo, out: makeArtifact() });
+    expect(refused.failures.join('\n')).to.include('not the bot');
+    expect(repo.prs).lengthOf(0);
   });
 
   describe('refuses an artifact before any write', () => {

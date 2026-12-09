@@ -5,7 +5,15 @@
  * symlinks, and nothing that is not `.mdx` below the two folders.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -13,11 +21,14 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 interface PrepareModule {
   listTags: (params: { cwd: string }) => string[];
+  isOnBaseBranch: (params: { cwd: string; tag: string; baseRef: string }) => boolean;
   readTagFiles: (params: { cwd: string; commit: string }) => Map<string, Buffer>;
   readTagNav: (params: { cwd: string; commit: string }) => unknown[];
 }
 const prepareUrl = new URL('../../../../.github/scripts/docs-sync/prepare.mjs', import.meta.url);
-const { listTags, readTagFiles, readTagNav }: PrepareModule = await import(prepareUrl.href);
+const { isOnBaseBranch, listTags, readTagFiles, readTagNav }: PrepareModule = await import(
+  prepareUrl.href
+);
 
 const SOURCE = 'packages/maticjs/docs/reference';
 const created: string[] = [];
@@ -147,10 +158,14 @@ describe('prepare.mjs reading a tag', () => {
     git({ cwd, args: ['tag', '@polygonlabs/maticjs@4.2.0-pre.1', tagged] });
     const out = join(mkdtempSync(join(tmpdir(), 'docs-sync-out-test-')), 'out');
     created.push(join(out, '..'));
-    const run = spawnSync(process.execPath, [prepareUrl.pathname, '--out', out, '--dry-run'], {
-      cwd,
-      encoding: 'utf8'
-    });
+    const run = spawnSync(
+      process.execPath,
+      [prepareUrl.pathname, '--out', out, '--base-ref', 'master', '--dry-run'],
+      {
+        cwd,
+        encoding: 'utf8'
+      }
+    );
     expect(run.status, run.stderr).equal(0);
     const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
     expect(manifest).to.include({
@@ -167,5 +182,67 @@ describe('prepare.mjs reading a tag', () => {
     expect(readFileSync(join(out, 'files/tools/matic-js/reference/A.mdx'), 'utf8')).equal(
       '# A v1\n'
     );
+  });
+
+  describe('only a tag on the default branch', () => {
+    // master holds the 4.1.0 release; a stray 99.0.0 tag sits on a commit of
+    // another branch that was never merged.
+    const makeStrayRepo = () => {
+      const cwd = makeRepo({ files: baseFiles });
+      const released = commitAll({ cwd, message: 'release' });
+      git({ cwd, args: ['tag', '@polygonlabs/maticjs@4.1.0', released] });
+      git({ cwd, args: ['checkout', '-q', '-b', 'stray'] });
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/A.mdx'), '# A stray\n');
+      const stray = commitAll({ cwd, message: 'stray' });
+      git({ cwd, args: ['tag', '@polygonlabs/maticjs@99.0.0', stray] });
+      git({ cwd, args: ['checkout', '-q', 'master'] });
+      return { cwd, released, stray };
+    };
+    const prepare = ({ cwd, args }: { cwd: string; args: string[] }) => {
+      const out = join(mkdtempSync(join(tmpdir(), 'docs-sync-out-test-')), 'out');
+      created.push(join(out, '..'));
+      const run = spawnSync(
+        process.execPath,
+        [prepareUrl.pathname, '--out', out, '--base-ref', 'master', ...args],
+        { cwd, encoding: 'utf8' }
+      );
+      return { run, out };
+    };
+
+    it('tells a tag that is an ancestor of the base ref from one that is not', () => {
+      const { cwd } = makeStrayRepo();
+      expect(isOnBaseBranch({ cwd, tag: '@polygonlabs/maticjs@4.1.0', baseRef: 'master' })).equal(
+        true
+      );
+      expect(isOnBaseBranch({ cwd, tag: '@polygonlabs/maticjs@99.0.0', baseRef: 'master' })).equal(
+        false
+      );
+    });
+
+    it('fails, and does not read it as "not on the branch", when the base ref does not exist', () => {
+      const { cwd } = makeStrayRepo();
+      expect(() =>
+        isOnBaseBranch({ cwd, tag: '@polygonlabs/maticjs@4.1.0', baseRef: 'origin/missing' })
+      ).throw('git merge-base failed');
+    });
+
+    it('skips a higher stray tag and syncs the highest tag that is on the branch', () => {
+      const { cwd, released } = makeStrayRepo();
+      const { run, out } = prepare({ cwd, args: [] });
+      expect(run.status, run.stderr).equal(0);
+      const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+      expect(manifest).include({ version: '4.1.0', commitSha: released });
+      expect(readFileSync(join(out, 'files/tools/matic-js/reference/A.mdx'), 'utf8')).equal(
+        '# A v1\n'
+      );
+    });
+
+    it('refuses an explicit version whose tag is on an unmerged commit, and writes nothing', () => {
+      const { cwd } = makeStrayRepo();
+      const { run, out } = prepare({ cwd, args: ['--target', '99.0.0'] });
+      expect(run.status).equal(1);
+      expect(run.stderr).include('not on the default branch');
+      expect(existsSync(out)).equal(false);
+    });
   });
 });
