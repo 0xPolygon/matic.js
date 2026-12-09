@@ -52,6 +52,10 @@ export interface POSERC1155DepositParam {
  *
  * You build it yourself and pass it to `depositMany` or `prepareDepositMany`
  * on an ERC1155 handle from `pos.parent.erc1155(tokenAddress)`.
+ *
+ * Example, the whole of `examples/erc1155-deposit-many.ts`:
+ *
+ * {@includeCode ../../examples/erc1155-deposit-many.ts}
  * @group Tokens
  */
 export interface POSERC1155DepositBatchParam {
@@ -70,6 +74,10 @@ export interface POSERC1155DepositBatchParam {
  *
  * You build it yourself and pass it to `transfer` or `prepareTransfer` on an
  * ERC1155 handle from either `pos.parent` or `pos.child`.
+ *
+ * Example, the whole of `examples/erc1155-transfer.ts`:
+ *
+ * {@includeCode ../../examples/erc1155-transfer.ts}
  * @group Tokens
  */
 export interface POSERC1155TransferParam {
@@ -421,6 +429,10 @@ export class ERC1155 {
    * Only works on an Ethereum handle. Approve the bridge first with
    * `approveAll`. To follow the deposit, pass `transactionHash` of the
    * receipt that `confirmed()` resolves with to `pos.getDepositStatus`.
+   *
+   * Example, the whole of `examples/erc1155-deposit-many.ts`:
+   *
+   * {@includeCode ../../examples/erc1155-deposit-many.ts}
    * @param param The token ids, their amounts in the same order, the receiving address and optional data.
    * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`.
    * @returns The deposit transaction on Ethereum: await `confirmed()` for the receipt, and pass the receipt's `transactionHash` to `pos.getDepositStatus` (see {@link TxResult} for why not `hash`).
@@ -938,6 +950,10 @@ export class ERC1155 {
    *
    * It is the contract's own ERC-1155 `safeTransferFrom`; it does not cross
    * the bridge. Works on both Ethereum and Polygon handles.
+   *
+   * Example, the whole of `examples/erc1155-transfer.ts`:
+   *
+   * {@includeCode ../../examples/erc1155-transfer.ts}
    * @param param The token id, amount, sender, recipient and optional data.
    * @param options Optional per-call overrides such as `from`, `gasLimit`, fees or `nonce`; see `TxOptions`.
    * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.

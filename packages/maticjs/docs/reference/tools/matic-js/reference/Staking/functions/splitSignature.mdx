@@ -10,7 +10,7 @@ splitSignature(sig: string): PermitSignature
 ```
 
 Call it on the signature your wallet returns after signing the typed data
-from `StakingClient.pol.preparePermit`, then pass the result's fields to
+from `staking.pol.preparePermit`, then pass the result's fields to
 `ValidatorShare.delegateWithPermit`.
 Some signers (hardware wallets, a few RPC providers) return `v` as a raw
 recovery id of 0 or 1; the contract expects 27 or 28, so any `v` below 27

@@ -19,7 +19,8 @@ const ENTRY_PATHS: Readonly<Record<string, readonly string[]>> = {
   '@polygonlabs/maticjs/ethers-v6': ['src/adapters/ethers-v6.ts'],
   '@polygonlabs/maticjs/ethers-v5': ['src/adapters/ethers-v5.ts'],
   '@polygonlabs/maticjs/plasma': ['src/plasma/index.ts'],
-  '@polygonlabs/maticjs/staking': ['src/staking/index.ts']
+  '@polygonlabs/maticjs/staking': ['src/staking/index.ts'],
+  '@polygonlabs/maticjs/abi': ['src/abi/index.ts']
 };
 
 const usesEthersV5 = (code: string): boolean => code.includes("'@polygonlabs/maticjs/ethers-v5'");

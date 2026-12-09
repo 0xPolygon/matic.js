@@ -43,6 +43,10 @@
  * `args` and, for a write, `chainId`; and `warn` for a failure it recovered
  * from, with the error under `err`. The other three exist so that any pino
  * logger fits.
+ *
+ * Example, the whole of `examples/custom-logger.ts`:
+ *
+ * {@includeCode ../examples/custom-logger.ts}
  * @group Logging
  */
 export interface Logger {

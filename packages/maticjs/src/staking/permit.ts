@@ -24,7 +24,7 @@ import { InvalidHexStringError } from '../errors.js';
  * The EIP-712 domain of the POL token, read from the token contract.
  *
  * You get it as the `domain` field of the {@link PermitTypedData} that
- * `StakingClient.pol.preparePermit` returns, and pass it to your wallet
+ * `staking.pol.preparePermit` returns, and pass it to your wallet
  * unchanged. It has exactly the four fields the token signs over; adding or
  * removing a field produces a signature the token rejects.
  * @inline
@@ -49,7 +49,7 @@ export interface PermitDomain {
  * The permit message a POL holder signs: who may spend how many of whose tokens, and until when.
  *
  * It is the `message` field of the {@link PermitTypedData} that
- * `StakingClient.pol.preparePermit` returns; you do not build it yourself.
+ * `staking.pol.preparePermit` returns; you do not build it yourself.
  * Pass its `deadline` to `ValidatorShare.delegateWithPermit` along with the
  * signature.
  * @group Permit (EIP-2612)
@@ -78,7 +78,7 @@ export interface PermitMessage {
 /**
  * EIP-712 typed data for a POL permit, ready to pass to your wallet for signing.
  *
- * Returned by `StakingClient.pol.preparePermit`. Sign it with your own
+ * Returned by `staking.pol.preparePermit`. Sign it with your own
  * wallet client, for example viem's `walletClient.signTypedData` or ethers'
  * `signer.signTypedData`, which accept these fields directly. Then split the
  * signature with {@link splitSignature} and pass the parts to
@@ -174,7 +174,7 @@ const SIGNATURE_PATTERN = /^0x[0-9a-fA-F]{130}$/;
  * Splits a 65-byte permit signature into the v, r and s values the permit delegation call takes.
  *
  * Call it on the signature your wallet returns after signing the typed data
- * from `StakingClient.pol.preparePermit`, then pass the result's fields to
+ * from `staking.pol.preparePermit`, then pass the result's fields to
  * `ValidatorShare.delegateWithPermit`.
  * Some signers (hardware wallets, a few RPC providers) return `v` as a raw
  * recovery id of 0 or 1; the contract expects 27 or 28, so any `v` below 27

@@ -36,20 +36,12 @@ caught up answers correctly.
 
 Example, the whole of `examples/plasma-withdraw.ts`, which reads the status
 on every run and does the step it asks for.
-Run it again only when the transaction of the earlier run is mined: a run
-that starts while a confirm is pending can send a second one. On the runs
-after the burn, before the confirm or the payout, the example reads the
-account's transaction count on Ethereum and sends nothing while the node
-reports a pending transaction there, which stops a second send only when that
-node knows the pending transaction. The burn itself, on Polygon, has no such
-check: a run without `BURN_TX_HASH` burns again. If the pending transaction
-is never mined, replace it with a transaction of the same nonce and a higher
-fee, or cancel it the same way, from the wallet that holds the key, and run
-again when that one is mined. A second confirm, once the first is mined, is
-refused by the WithdrawManager contract, so the SDK's gas
-estimate fails: nothing is sent, and the error is your library's own, not an
-SDK error: with viem a `ContractFunctionExecutionError` whose chain holds an
-`EstimateGasExecutionError`.
+A run started while the earlier transaction is pending can send a second one:
+run it again only when that transaction is mined. On the runs after the burn the
+example reads the account's transaction count on Ethereum and sends nothing while a
+transaction is pending there. A run without `BURN_TX_HASH` burns again. If a pending transaction is never mined, replace it
+from the wallet that holds the key with one of the same nonce and a higher fee. The
+whole procedure is on the Use the Plasma client page.
 
 ```ts examples/plasma-withdraw.ts
 // Withdraws an ERC-20 token over the Plasma bridge, one step per run.

@@ -67,7 +67,7 @@ export const UNSTAKE_GAS_HEADROOM = 250_000n;
  * Returned by {@link StakeManager.getValidator}. Use it to show a
  * validator's stake, rewards, signer and status, or to find its
  * ValidatorShare contract. Amounts are in token base units (wei).
- * @group Results
+ * @group Find a validator
  */
 export interface ValidatorInfo {
   /** The validator's own stake, in token base units (wei). */
@@ -104,7 +104,11 @@ export interface ValidatorInfo {
  * Taken by {@link StakeManager.stakeFor} (stakes POL),
  * {@link StakeManager.stakeForMatic} (stakes MATIC) and their `prepare`
  * versions. All five fields are required.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-validator.ts`:
+ *
+ * {@includeCode ../../examples/staking-validator.ts}
+ * @group Run a validator
  */
 export interface StakeForParams {
   /** Address that will own the validator NFT (0x-prefixed). */
@@ -124,7 +128,11 @@ export interface StakeForParams {
  *
  * Taken by {@link StakeManager.migrateDelegation} and
  * {@link StakeManager.prepareMigrateDelegation}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-migrate-delegation.ts`:
+ *
+ * {@includeCode ../../examples/staking-migrate-delegation.ts}
+ * @group Delegate
  */
 export interface MigrateDelegationParams {
   /** ID of the validator the stake is delegated to now. */
@@ -139,7 +147,11 @@ export interface MigrateDelegationParams {
  * What to pass when a validator adds to its own stake.
  *
  * Taken by {@link StakeManager.restake} and {@link StakeManager.prepareRestake}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-validator.ts`:
+ *
+ * {@includeCode ../../examples/staking-validator.ts}
+ * @group Run a validator
  */
 export interface RestakeParams {
   /** ID of the validator whose stake grows. The contract rejects a validator that has unstaked. */
@@ -158,7 +170,11 @@ export interface RestakeParams {
  *
  * Taken by {@link StakeManager.topUpHeimdallFee} and
  * {@link StakeManager.prepareTopUpHeimdallFee}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-validator.ts`:
+ *
+ * {@includeCode ../../examples/staking-validator.ts}
+ * @group Run a validator
  */
 export interface TopUpHeimdallFeeParams {
   /** Address whose Heimdall fee balance is topped up (0x-prefixed). */
@@ -175,7 +191,7 @@ export interface TopUpHeimdallFeeParams {
  * {@link StakeManager.claimUnstaked} and
  * {@link StakeManager.withdrawValidatorRewards}. Look up a validator's ID with
  * {@link StakeManager.getValidatorId}.
- * @group Parameters
+ * @group Find a validator
  */
 export interface ValidatorIdParams {
   /** The validator's ID, as assigned by StakeManager. */
@@ -187,7 +203,11 @@ export interface ValidatorIdParams {
  *
  * Taken by {@link StakeManager.updateCommissionRate} and
  * {@link StakeManager.prepareUpdateCommissionRate}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-validator-settings.ts`:
+ *
+ * {@includeCode ../../examples/staking-validator-settings.ts}
+ * @group Run a validator
  */
 export interface UpdateCommissionRateParams {
   /** ID of the validator whose commission rate changes. */
@@ -201,7 +221,11 @@ export interface UpdateCommissionRateParams {
  *
  * Taken by {@link StakeManager.updateSigner} and
  * {@link StakeManager.prepareUpdateSigner}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-validator-settings.ts`:
+ *
+ * {@includeCode ../../examples/staking-validator-settings.ts}
+ * @group Run a validator
  */
 export interface UpdateSignerParams {
   /** ID of the validator whose signer changes. */
@@ -284,6 +308,10 @@ export class StakeManager {
    * Moves delegated stake from one validator to another.
    *
    * Send it from the delegator's wallet.
+   *
+   * Example, the whole of `examples/staking-migrate-delegation.ts`:
+   *
+   * {@includeCode ../../examples/staking-migrate-delegation.ts}
    * @param params - The source and destination validator IDs and the amount to move.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
    * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
@@ -332,7 +360,7 @@ export class StakeManager {
    *
    * The StakeManager
    * pulls the POL from your wallet, so approve it first with
-   * `StakingClient.pol.approveStakeManager`.
+   * `staking.pol.approveStakeManager`.
    * @param params - The validator ID, the amount to add and whether to restake rewards.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
    * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
@@ -425,7 +453,7 @@ export class StakeManager {
    * A validator deposits a first amount when it stakes ({@link StakeManager.stakeFor});
    * call this when that balance runs low. Any wallet can top up any account:
    * the POL is taken from the sender, so approve the StakeManager first with
-   * `StakingClient.pol.approveStakeManager`. The amount must be at least
+   * `staking.pol.approveStakeManager`. The amount must be at least
    * {@link StakeManager.getMinHeimdallFee}.
    * @param params - The account to top up and the fee amount.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
@@ -540,7 +568,7 @@ export class StakeManager {
    * Stakes MATIC to register a new validator.
    *
    * The StakeManager pulls the MATIC from your wallet, so
-   * approve it first with `StakingClient.matic.approveStakeManager`. To stake
+   * approve it first with `staking.matic.approveStakeManager`. To stake
    * POL, use {@link StakeManager.stakeFor}.
    * @param params - The validator owner, stake amount, Heimdall fee, delegation flag and signer public key.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
@@ -576,9 +604,13 @@ export class StakeManager {
    * Stakes POL to register a new validator.
    *
    * The StakeManager pulls the POL from your wallet, so
-   * approve it first with `StakingClient.pol.approveStakeManager`. Check
+   * approve it first with `staking.pol.approveStakeManager`. Check
    * {@link StakeManager.getMinDeposit} and {@link StakeManager.getMinHeimdallFee}
    * for the minimum amounts.
+   *
+   * Example, the whole of `examples/staking-validator.ts`, which also restakes and tops up the Heimdall fee:
+   *
+   * {@includeCode ../../examples/staking-validator.ts}
    * @param params - The validator owner, stake amount, Heimdall fee, delegation flag and signer public key.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
    * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
