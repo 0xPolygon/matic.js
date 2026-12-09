@@ -204,7 +204,14 @@ const findGroups = ({ node, found }) => {
  */
 export const replaceGroupPages = ({ docsText, nav }) => {
   validateNav({ nav });
-  const docs = JSON.parse(docsText);
+  let docs;
+  try {
+    docs = JSON.parse(docsText);
+  } catch {
+    // Not the parser's message: it quotes the text around the error, and the
+    // docs repository is private while this log is public.
+    throw new Error('The docs repository docs.json is not valid JSON');
+  }
   if (stringify(docs) !== docsText) {
     throw new Error(
       'The docs repository docs.json is not in canonical form (2-space JSON and a final newline); refusing to rewrite it'
@@ -255,22 +262,19 @@ export const diffFileSets = ({ existing, next }) => {
 // Page content rules. They are a narrow deny-list, not a sanitiser: the docs
 // site renders MDX, which can carry script, so the sync refuses the
 // constructs that run code or load a foreign document and that the generator
-// never writes. Content inside a fenced code block, and inline code, is text
-// to the renderer, so it is not read. The pull request review in the docs
+// never writes. Content inside a fenced code block and inline code is text to
+// the renderer, so it is not read. The pull request review in the docs
 // repository is the control for everything these patterns do not name.
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const INLINE_CODE = /`[^`\n]*`/g;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const SNIPPET_IMPORT =
   /^import\s+[A-Za-z_$][\w$]*\s+from\s+(['"])\/snippets\/matic-js\/(?!.*\.\.)[A-Za-z0-9_/.-]+\.mdx\1;?\s*$/;
 const CONTENT_RULES = [
   {
-    name: 'a script, iframe, object or embed tag',
-    test: /<\s*(?:script|iframe|object|embed)\b/i
+    name: 'a script, iframe, object, embed, meta, link, base or style tag',
+    test: /<\s*(?:script|iframe|object|embed|meta|link|base|style)\b/i
   },
-  {
-    name: 'a component definition (export const or export default)',
-    test: /^[ \t]*export\s+(?:const|default)\b/m
-  },
+  { name: 'an export statement', test: /^[ \t]*export\b/m },
   {
     name: 'a javascript:, vbscript: or data: URL',
     test: /(?:\]\(|\b(?:href|src)\s*=\s*["'{]?|^[ \t]*\[[^\]]+\]:)\s*(?:javascript|vbscript|data)\s*:/im
@@ -282,51 +286,172 @@ const CONTENT_RULES = [
   { name: 'a dynamic import', test: /\bimport\s*\(/ }
 ];
 
+// The only `{ }` expressions a page may hold outside code: an MDX comment, and
+// a literal (a string, a number, true, false or null), which the generator
+// writes for text it must keep from being read as markup. Anything else is
+// code that runs in the reader's browser.
+const COMMENT_EXPRESSION = /^\{\/\*(?:(?!\*\/)[\s\S])*\*\/\s*\}$/;
+const LITERAL_EXPRESSION =
+  /^\{\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|-?\d+(?:\.\d+)?|true|false|null)\s*\}$/;
+
 /**
- * The text of a page outside its fenced code blocks and inline code, one entry
- * per line (`null` for a line inside a fence, so line numbers stay true). A
- * fence closes at a line of the same character at least as long as its opener;
- * one that never closes runs to the end, as the renderer reads it.
+ * Where the `{` expression that starts at `start` ends, one past its closing
+ * brace; the end of the text if it never closes. Strings inside it are
+ * skipped, so a brace in a string does not count.
  */
-const proseLines = ({ text }) => {
-  let open = null;
-  return text.split('\n').map((line) => {
-    const match = FENCE.exec(line);
-    if (open === null) {
-      if (match) {
-        open = match[1];
-        return null;
-      }
-      return line.replace(INLINE_CODE, '');
+const expressionEnd = ({ text, start }) => {
+  if (text.startsWith('{/*', start)) {
+    const close = text.indexOf('*/', start + 3);
+    if (close >= 0) {
+      const after = /^\s*\}/.exec(text.slice(close + 2));
+      if (after) return close + 2 + after[0].length;
     }
-    const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
-    if (close && close[1][0] === open[0] && close[1].length >= open.length) open = null;
-    return null;
-  });
+  }
+  let depth = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      for (i += 1; i < text.length && text[i] !== ch; i += 1) if (text[i] === '\\') i += 1;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return text.length;
 };
+
+/** Where the tag that starts at `start` ends: one past its `>` outside quotes and `{ }`. */
+const tagEnd = ({ text, start }) => {
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") {
+      const close = text.indexOf(ch, i + 1);
+      if (close < 0) return text.length;
+      i = close;
+    } else if (ch === '{') {
+      i = expressionEnd({ text, start: i }) - 1;
+    } else if (ch === '>') {
+      return i + 1;
+    }
+  }
+  return text.length;
+};
+
+const blank = ({ span }) => span.replace(/[^\n]/g, ' ');
+
+/**
+ * Reads the prose of a page left to right the way the renderer does. Inline
+ * code is blanked (spaces, newlines kept, so positions stay true): a run of
+ * backticks closes at the next run of the same length, and not across a blank
+ * line. A tag and a `{ }` expression are kept as written and not read for code
+ * inside them, because a backtick inside an attribute or an expression is not
+ * code: blanking from one backtick to the next would hide an attribute
+ * between them. Returns the scrubbed text and every expression found.
+ */
+const scrubProse = ({ text }) => {
+  let scrubbed = '';
+  const expressions = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '`') {
+      const run = /^`+/.exec(text.slice(i))[0].length;
+      const stop = /\n[ \t]*\n/.exec(text.slice(i + run));
+      const room = stop ? i + run + stop.index : text.length;
+      const closer = new RegExp('(?<!`)`{' + run + '}(?!`)', 'g');
+      closer.lastIndex = i + run;
+      const found = closer.exec(text);
+      if (found && found.index + run <= room) {
+        scrubbed += blank({ span: text.slice(i, found.index + run) });
+        i = found.index + run;
+      } else {
+        scrubbed += text.slice(i, i + run);
+        i += run;
+      }
+    } else if (ch === '<' && /[A-Za-z/!?]/.test(text[i + 1] ?? '')) {
+      const end = tagEnd({ text, start: i });
+      // Expressions inside the tag are props.
+      for (let at = i; at < end; at += 1) {
+        if (text[at] === '"' || text[at] === "'") {
+          const close = text.indexOf(text[at], at + 1);
+          at = close < 0 ? end : close;
+        } else if (text[at] === '{') {
+          const stop = expressionEnd({ text, start: at });
+          expressions.push({ index: at, text: text.slice(at, stop) });
+          at = stop - 1;
+        }
+      }
+      scrubbed += text.slice(i, end);
+      i = end;
+    } else if (ch === '{') {
+      const end = expressionEnd({ text, start: i });
+      expressions.push({ index: i, text: text.slice(i, end) });
+      scrubbed += text.slice(i, end);
+      i = end;
+    } else {
+      scrubbed += ch;
+      i += 1;
+    }
+  }
+  return { scrubbed, expressions };
+};
+
+/**
+ * The page with its fenced code blocks blanked, lines kept. A fence closes at
+ * a line of the same character at least as long as its opener; one that never
+ * closes runs to the end, as the renderer reads it. A backtick fence whose
+ * info string holds a backtick is not a fence in CommonMark or MDX, so the
+ * line stays prose and what follows is read.
+ */
+const blankFences = ({ text }) => {
+  let open = null;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (open === null) {
+        const match = FENCE.exec(line);
+        if (match && !(match[1][0] === '`' && match[2].includes('`'))) {
+          open = match[1];
+          return '';
+        }
+        return line;
+      }
+      const close = FENCE_CLOSE.exec(line);
+      if (close && close[1][0] === open[0] && close[1].length >= open.length) open = null;
+      return '';
+    })
+    .join('\n');
+};
+
+const lineOf = ({ text, index }) => text.slice(0, index).split('\n').length;
 
 /**
  * Throws if the page `path` holds a construct on the deny-list outside its
  * code. Pages (`tools/matic-js/`) may import only a snippet of this package
  * with an MDX import of `/snippets/matic-js/...`; snippets may import nothing
- * outside a code fence. The message names the path, the line number and the
- * rule, never the line.
+ * outside a code fence. The only `{ }` expressions allowed are MDX comments
+ * and literals. The message names the path, the line number and the rule,
+ * never the line.
  */
 export const checkContent = ({ path, text }) => {
   const isSnippet = path.startsWith('snippets/matic-js/');
-  const lines = proseLines({ text });
-  // The rules read the whole prose at once, because a tag can span lines; code
-  // lines are blanked, not removed, so a match's line number is the page's.
-  const prose = lines.map((line) => line ?? '').join('\n');
+  // The rules read the whole prose at once, because a tag can span lines.
+  const { scrubbed, expressions } = scrubProse({ text: blankFences({ text }) });
   for (const { name, test } of CONTENT_RULES) {
-    const match = test.exec(prose);
-    if (match) {
-      const line = prose.slice(0, match.index).split('\n').length;
-      throw new Error(`${path}:${line} holds ${name}`);
+    const match = test.exec(scrubbed);
+    if (match)
+      throw new Error(`${path}:${lineOf({ text: scrubbed, index: match.index })} holds ${name}`);
+  }
+  for (const { index, text: expression } of expressions) {
+    if (!COMMENT_EXPRESSION.test(expression) && !LITERAL_EXPRESSION.test(expression)) {
+      throw new Error(
+        `${path}:${lineOf({ text: scrubbed, index })} holds a { } expression that is not a comment or a literal`
+      );
     }
   }
-  lines.forEach((line, index) => {
-    if (line === null) return;
+  scrubbed.split('\n').forEach((line, index) => {
     const where = `${path}:${index + 1}`;
     if (/^\s*import\b/.test(line) && (isSnippet || !SNIPPET_IMPORT.test(line))) {
       throw new Error(

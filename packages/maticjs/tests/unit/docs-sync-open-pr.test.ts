@@ -40,6 +40,8 @@ interface Commit {
   sha: string;
   parent: string | null;
   author: string;
+  // Whether GitHub signed the commit; only commits made through the API as the App are.
+  verified: boolean;
   files: Map<string, string>;
 }
 interface Pr {
@@ -75,15 +77,17 @@ class DocsRepo {
   addCommit({
     parent,
     author,
-    files
+    files,
+    verified = author === BOT
   }: {
     parent: string | null;
     author: string;
     files: Map<string, string>;
+    verified?: boolean;
   }) {
     this.counter += 1;
     const sha = sha1(`commit ${this.counter}`);
-    this.commits.set(sha, { sha, parent, author, files });
+    this.commits.set(sha, { sha, parent, author, verified, files });
     return sha;
   }
 
@@ -163,6 +167,7 @@ class DocsRepo {
       commits: ahead.map((sha) => ({
         sha,
         author: { login: this.commits.get(sha)?.author },
+        commit: { verification: { verified: this.commits.get(sha)?.verified } },
         parents: [{ sha: this.commits.get(sha)?.parent }]
       }))
     };
@@ -531,6 +536,20 @@ describe('open-pr.cjs', () => {
     expect(core.failures.join('\n')).to.include(`delete the branch ${BRANCH}`);
   });
 
+  it('fails the run, leaving the branch alone, when a commit has the bot’s name but is not signed by GitHub', async () => {
+    await run({ repo, out: makeArtifact() });
+    const forged = repo.addCommit({
+      parent: repo.refs.get('main') ?? null,
+      author: BOT,
+      verified: false,
+      files: new Map(repo.files({ ref: BRANCH }))
+    });
+    repo.refs.set(BRANCH, forged);
+    const core = await run({ repo, out: makeArtifact({ version: '4.2.0' }) });
+    expect(repo.refs.get(BRANCH)).equal(forged);
+    expect(core.failures.join('\n')).to.include('not signed by GitHub');
+  });
+
   it('fails the run, leaving the branch alone, when its pull request was closed', async () => {
     await run({ repo, out: makeArtifact() });
     const head = repo.refs.get(BRANCH);
@@ -634,6 +653,17 @@ describe('open-pr.cjs', () => {
       symlinkSync(elsewhere, join(out, 'files/tools/matic-js/reference'));
       expectNothingWritten(await run({ repo, out }), 'resolves outside the artifact');
     });
+  });
+
+  it('does not print the text of a docs.json that is not valid JSON', async () => {
+    repo = new DocsRepo({
+      files: { ...mainFiles(), 'docs.json': '{ "internal": "private-token-123" oops }\n' }
+    });
+    const core = await run({ repo, out: makeArtifact() });
+    expect(core.failures.join('\n')).to.include('not valid JSON');
+    expect(core.log).not.include('private-token-123');
+    expect(core.log).not.include('oops');
+    expect([...repo.refs.keys()]).to.deep.equal(['main']);
   });
 
   it('refuses to rewrite a docs.json that is not in canonical form', async () => {

@@ -259,12 +259,18 @@ module.exports = async ({ github, context, core }) => {
     repo,
     basehead: `${DEFAULT_BRANCH}...${head.object.sha}`
   });
+  // The author is a name anyone can put on a commit; a commit GitHub signed
+  // for the App (createCommitOnBranch) is verified, one pushed with the name
+  // is not.
   const botOnly =
-    compare.ahead_by <= 1 && compare.commits.every((c) => c.author?.login === botLogin);
+    compare.ahead_by <= 1 &&
+    compare.commits.every(
+      (c) => c.author?.login === botLogin && c.commit?.verification?.verified === true
+    );
   if (!botOnly) {
     const where = open ? `pull request #${open.number}` : `branch ${branch}`;
     core.setFailed(
-      `Docs sync left ${where} untouched: ${branch} has commits that are not the bot's. A person must merge or discard them, or delete the branch ${branch}, then start a new run.`
+      `Docs sync left ${where} untouched: ${branch} has commits that are not the bot's, or are not signed by GitHub. A person must merge or discard them, or delete the branch ${branch}, then start a new run.`
     );
     return;
   }

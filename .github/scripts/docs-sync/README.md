@@ -80,13 +80,18 @@ of the docs repository.
 - The docs repository's `docs.json` must survive a parse and stringify (2-space JSON, final newline)
   unchanged before it is rewritten, and must hold exactly one group named `Matic.js`; otherwise the run fails
   and a person decides.
-- Page content outside fenced code blocks and inline code is read against a narrow deny-list: `<script`,
-  `<iframe`, `<object` and `<embed` tags; `export const` and `export default` definitions; `javascript:`,
-  `vbscript:` and `data:` URLs in links, `href` and `src`; `on<event>=` attributes in tags; `import(`. An
-  `import` line is allowed only in a page, and only as `import Name from '/snippets/matic-js/....mdx'`;
-  in a snippet there is no import outside a code fence. The message names the path and line, never the
-  line's text. This is a list of what the generator never writes, not a sanitiser; the review is the control
-  for everything else.
+- Page content outside code is read against a narrow deny-list: `<script`, `<iframe`, `<object`, `<embed`,
+  `<meta`, `<link`, `<base` and `<style` tags; any line that starts with `export`; `javascript:`, `vbscript:`
+  and `data:` URLs in links, `href` and `src`; `on<event>=` attributes in tags; `import(`. The only `{ }`
+  expressions allowed are an MDX comment (`{/* ... */}`) and a literal (a string, a number, `true`, `false`
+  or `null`), which are the only ones the generated pages hold. An `import` line is allowed only in a page, and
+  only as `import Name from '/snippets/matic-js/....mdx'`; in a snippet there is no import outside a code fence.
+  "Code" means fenced blocks and inline code, read as CommonMark reads them: a backtick fence whose info
+  string holds a backtick is not a fence, and inside a tag or a `{ }` expression a backtick is not code, so
+  it cannot hide an attribute. The message names the path and line, never the line's text. This is a list of
+  what the generator never writes, not a sanitiser; the review is the control for everything else.
+- A `docs.json` that is not valid JSON fails with a fixed message, not the parser's, because the parser quotes
+  the text around the error and the docs repository is private.
 - The title and body are rendered by `render.mjs` from the validated version, commit and counts. Nothing from
   the artifact is copied into them.
 
@@ -95,8 +100,13 @@ into the two folders. The control is the draft pull request in the docs reposito
 its normal review.
 
 `prepare` treats the tag as the root of trust, and a tag can be pushed on any commit by anyone who may push
-tags. It therefore refuses a tag whose commit is not on `origin/master`, and the settings under "Required
-settings before the first run" restrict who may create the tags at all.
+tags. A tag-push run uses the workflow and scripts **of the tag's own commit**, so a check inside those scripts
+cannot stop a hostile tag: whoever controls the commit controls the check. The controls are outside the
+code. The tag ruleset (creation restricted to the release App) decides who can create a release tag, and the
+`docs-sync` environment (deployment refs `master` and the release tags only, administrator bypass off) decides
+which refs can reach the secrets; see "Required settings before the first run". The check that the tag's commit
+is on `origin/master` guards the scheduled and manual runs, which run the scripts of `master`, against choosing
+a stray tag.
 
 ## How the commit is made
 
@@ -117,7 +127,8 @@ branch the script deletes.
 | Pull request of this branch closed or merged             | Nothing; the run **fails** and says that a person must delete the branch.                                                                                                  |
 | Bot-only, no pull request (a run died after the branch)  | Finish the job: update the branch if it differs, open the pull request.                                                                                                    |
 
-"Bot-only" means the branch is at most one commit ahead of `main` and every commit is authored by the App. A
+"Bot-only" means the branch is at most one commit ahead of `main` and every commit is authored by the App **and verified**
+(signed by GitHub, which `createCommitOnBranch` does; an author name alone can be put on any commit). A
 pull request counts as the branch's own only when its head commit is the branch's current head: the list of
 pull requests for a branch name also returns every earlier, merged one, and those must not decide what happens
 to a branch that has since been recreated. Every case that leaves the branch alone fails the run, so a day on
@@ -132,8 +143,9 @@ they are.
 
 - **Tag ruleset** on `refs/tags/@polygonlabs/maticjs@*` in `0xPolygon/matic.js` that restricts creation,
   update and deletion, with only the changeset release App allowed to bypass. Without it anyone who can push
-  tags can start a run on a commit of their choice; the `origin/master` check in `prepare` is the second line
-  of defence, not the first.
+  tags can start a run on a commit of their choice, with the scripts of that commit. This ruleset and the
+  environment below are the control; the `origin/master` check in `prepare` only keeps the scheduled and manual
+  runs, which use the scripts of `master`, from choosing a stray tag.
 - **The `docs-sync` environment**, created **before this pull request merges**, with deployment refs limited
   to the branch `master` and the tags `@polygonlabs/maticjs@*` only, and administrator bypass off. A job that
   names an environment that does not exist creates it with no protection, so create it first.
