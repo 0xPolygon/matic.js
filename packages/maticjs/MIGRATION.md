@@ -136,7 +136,7 @@ boundary be drawn at the consumer:
 
 ```diff
 -import BN from 'bn.js';
--await erc20.deposit(BN.from('1000000'), userAddress);
+-await erc20.deposit(new BN('1000000'), userAddress);
 -
 -import { BigNumber } from 'ethers';
 -await erc20.approve(BigNumber.from('1000000'));

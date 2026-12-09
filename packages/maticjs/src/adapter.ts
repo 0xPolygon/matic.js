@@ -79,6 +79,10 @@ export type BlockTag = 'safe' | 'finalized' | 'latest' | bigint;
  *
  * The SDK builds these itself and passes them to `Adapter.read`; you only
  * handle one when you implement your own {@link Adapter}.
+ *
+ * Example, the whole of `examples/custom-adapter.ts`:
+ *
+ * {@includeCode ../examples/custom-adapter.ts}
  * @group Advanced
  */
 export interface ReadRequest {
@@ -106,6 +110,10 @@ export interface ReadRequest {
  * passes them to `Adapter.write`, `Adapter.estimateGas` or
  * `Adapter.prepareWrite`; you only handle one when you implement your own
  * {@link Adapter}.
+ *
+ * Example, the whole of `examples/custom-adapter.ts`:
+ *
+ * {@includeCode ../examples/custom-adapter.ts}
  * @group Advanced
  */
 export interface WriteRequest {
@@ -260,6 +268,10 @@ export interface TxResult {
  * bundlers), to batch several calls into one signature, to show the user what
  * will be sent, or to sign elsewhere. Gas, fees, nonce and chain are left for
  * your wallet to set; estimate gas with your own client if you need it.
+ *
+ * Example, the whole of `examples/prepare-and-send.ts`:
+ *
+ * {@includeCode ../examples/prepare-and-send.ts}
  * @group Transactions
  */
 export interface PreparedTx {
@@ -294,6 +306,10 @@ export interface PreparedTx {
  * library. An implementation must return `bigint` for numbers it produces
  * itself, resolve `write` as soon as the transaction is broadcast, and make
  * `confirmed()` safe to call more than once.
+ *
+ * Example, the whole of `examples/custom-adapter.ts`:
+ *
+ * {@includeCode ../examples/custom-adapter.ts}
  * @group Advanced
  */
 export interface Adapter {

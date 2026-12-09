@@ -36,9 +36,9 @@ const DEFAULT_PERMIT_TTL_SECONDS = 1800;
 /**
  * What to pass when building POL permit typed data.
  *
- * Taken by {@link StakingToken.preparePermit} (on `StakingClient.pol`). Only
+ * Taken by {@link StakingToken.preparePermit} (on `staking.pol`). Only
  * `owner` and `value` are required.
- * @group Parameters
+ * @group Permit (EIP-2612)
  */
 export interface PreparePermitParams {
   /** Address of the token holder who will sign the permit (0x-prefixed). */

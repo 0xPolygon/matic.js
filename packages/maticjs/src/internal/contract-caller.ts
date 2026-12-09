@@ -95,6 +95,10 @@ import { decodeAbiResult } from './decode.js';
  * `PlasmaClient.prepareProcessExits` and `PlasmaParentERC20.prepareCompleteWithdraw` also check a `gasLimit` you pass against the least the contract's exit loop needs;
  * `PlasmaClient.getProcessExitsGasLimit` and `PlasmaParentERC20.getCompleteWithdrawGasLimit` estimate gas, so they use only `from` and `value`;
  * `POSClient.depositEther`, `POSClient.depositEtherWithGas`, `ERC20.depositWithGas` and their `prepare...` forms set `value` themselves, so a `value` you pass is dropped.
+ *
+ * Example, the whole of `examples/tx-options.ts`:
+ *
+ * {@includeCode ../../examples/tx-options.ts}
  * @group Transactions
  */
 export interface TxOptions {

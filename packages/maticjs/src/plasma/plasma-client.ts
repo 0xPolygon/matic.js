@@ -177,6 +177,10 @@ export type PlasmaClientConfig =
  * You build it yourself. Use it when you pay out queued exits for one or more
  * tokens at once; for a single token, `completeWithdraw` on its Ethereum
  * handle does the same job.
+ *
+ * Example, the whole of `examples/plasma-process-exits.ts`:
+ *
+ * {@includeCode ../../examples/plasma-process-exits.ts}
  * @group Advanced
  */
 export interface ProcessExitsParams {
@@ -505,6 +509,10 @@ export class PlasmaClient {
    * Every problem the SDK detects arrives this way, as an `ExitError` whose
    * cause names the condition; an error from the wallet, the node or your web3
    * library is rethrown unchanged.
+   *
+   * Example, the whole of `examples/plasma-process-exits.ts`:
+   *
+   * {@includeCode ../../examples/plasma-process-exits.ts}
    * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
    * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
    * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.

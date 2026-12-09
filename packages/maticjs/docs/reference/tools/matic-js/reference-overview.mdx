@@ -30,6 +30,7 @@ The same client with ethers is on [`ethersV6Adapter`](/tools/matic-js/reference/
 | Move ERC-20, ERC-721 and ERC-1155 tokens and ETH between Ethereum and Polygon PoS | [`POSClient`](/tools/matic-js/reference/PoS-bridge/classes/POSClient) with [`POSClient.init`](/tools/matic-js/reference/PoS-bridge/classes/POSClient#init) | `@polygonlabs/maticjs` |
 | Move ERC-20 tokens over the Plasma bridge | [`PlasmaClient`](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient) with [`PlasmaClient.init`](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#init) | `@polygonlabs/maticjs/plasma` |
 | Delegate to validators, or run one | [`StakingClient`](/tools/matic-js/reference/Staking/classes/StakingClient) with [`StakingClient.init`](/tools/matic-js/reference/Staking/classes/StakingClient#init) | `@polygonlabs/maticjs/staking` |
+| Call a bridge contract the SDK does not wrap | The contract ABIs, such as `RootChainABI`, with the addresses from [`NetworkAddresses`](/tools/matic-js/reference/PoS-bridge/interfaces/NetworkAddresses) | `@polygonlabs/maticjs/abi` (Plasma ABIs: `@polygonlabs/maticjs/plasma/abi`) |
 
 `POSClient` and `PlasmaClient` take two adapters: `parent` for Ethereum and `child` for Polygon. `StakingClient` takes `parent` only, because the staking contracts are on Ethereum.
 

@@ -386,6 +386,13 @@ export const NOT_ABOUT: readonly NotAbout[] = [
     pattern: /^These methods differ:$/,
     page: /^TxOptions$/,
     reason: 'introduces the sentences that follow'
+  },
+  {
+    pattern:
+      /^Example, the whole of .examples\/tx-options\.ts.:$|^This example sends its transactions every time it is run|^If a wait ends before the transaction is mined|^do not send it again, and look it up by its hash|^Where a later call takes a transaction hash, pass|shows how to record what was sent/,
+    page: /^TxOptions$/,
+    reason:
+      'the example of the page and the note under it about sending safely, not about which fields a method uses'
   }
 ];
 

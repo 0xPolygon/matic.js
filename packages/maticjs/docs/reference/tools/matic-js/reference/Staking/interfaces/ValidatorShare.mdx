@@ -89,7 +89,7 @@ delegate(params: DelegateParams, options?: TxOptions): Promise<TxResult>
 ```
 
 Approve the StakeManager
-to spend the POL first with `StakingClient.pol.approveStakeManager`, or
+to spend the POL first with `staking.pol.approveStakeManager`, or
 use [ValidatorShare.delegateWithPermit](/tools/matic-js/reference/Staking/interfaces/ValidatorShare#delegatewithpermit) to skip the approval. Check
 the minimum with [ValidatorShare.getMinAmount](/tools/matic-js/reference/Staking/interfaces/ValidatorShare#getminamount).
 
@@ -170,7 +170,7 @@ delegateWithPermit(
 ): Promise<TxResult>
 ```
 
-Build the permit with `StakingClient.pol.preparePermit`, sign it with your
+Build the permit with `staking.pol.preparePermit`, sign it with your
 wallet and split the signature with [splitSignature](/tools/matic-js/reference/Staking/functions/splitSignature). Use this only
 with an externally owned account: a smart-contract wallet's signature
 fails the token's check on-chain, so approve and call
@@ -339,6 +339,71 @@ locked for the withdrawal delay; afterwards claim them with
 [ValidatorShare.claimUndelegated](/tools/matic-js/reference/Staking/interfaces/ValidatorShare#claimundelegated), using the nonce from
 [ValidatorShare.getUnbondNonce](/tools/matic-js/reference/Staking/interfaces/ValidatorShare#getunbondnonce).
 
+Example, the whole of `examples/staking-undelegate.ts`:
+
+```ts examples/staking-undelegate.ts
+// Undelegates from a validator, then claims the tokens once the withdrawal delay has passed.
+// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
+import { createPublicClient, createWalletClient, http } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { mainnet } from 'viem/chains';
+
+import { StakingClient } from '@polygonlabs/maticjs/staking';
+import { viemAdapter } from '@polygonlabs/maticjs/viem';
+
+// The client, created as in examples/staking-delegate.ts.
+const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
+const ethereum = http(process.env.ETHEREUM_RPC_URL);
+const staking = await StakingClient.init({
+  network: 'mainnet',
+  parent: viemAdapter({
+    public: createPublicClient({ chain: mainnet, transport: ethereum }),
+    wallet: createWalletClient({ account, chain: mainnet, transport: ethereum })
+  })
+});
+
+// The validator you delegated to, found as in examples/staking-delegate.ts.
+const validatorId = 1n;
+const validator = staking.validatorShare(
+  await staking.stakeManager.getValidatorContract({ validatorId })
+);
+
+const amount = 10n ** 18n; // 1 POL, in base units
+
+// maxSharesToBurn is the most shares you accept burning: the transaction reverts if it
+// would burn more. The contract burns amount × precision ÷ rate shares, so this accepts
+// up to 1% more than expected.
+const rate = await validator.getExchangeRate();
+const precision = validatorId < 8n ? 100n : 10n ** 29n;
+const expectedShares = (amount * precision) / rate;
+const undelegation = await validator.undelegate({
+  amount,
+  maxSharesToBurn: (expectedShares * 101n) / 100n
+});
+console.log('undelegation sent:', undelegation.hash);
+await undelegation.confirmed();
+
+// The request is stored under your unbond nonce; the latest one is the request just made.
+const nonce = await validator.getUnbondNonce({ user: account.address });
+const unbond = await validator.getUnbondNew({ user: account.address, nonce });
+console.log('shares burned:', unbond.shares, 'requested in epoch', unbond.withdrawEpoch);
+
+// The claim succeeds once withdrawEpoch plus the withdrawal delay is no later than the
+// current epoch.
+const delay = await staking.stakeManager.getWithdrawalDelay();
+const epoch = await staking.stakeManager.getCurrentEpoch();
+if (unbond.withdrawEpoch + delay <= epoch) {
+  const claim = await validator.claimUndelegated({ nonce });
+  console.log('claim sent:', claim.hash);
+  await claim.confirmed();
+} else {
+  console.log('claimable from epoch', unbond.withdrawEpoch + delay, 'now at', epoch);
+}
+```
+
+This example sends its transactions every time it is run and keeps no record of them. If a wait ends before the transaction is mined (with viem, `confirmed()` gives up after three minutes), the transaction may still be mined: do not send it again, and look it up by its hash, which the example prints as soon as the transaction is sent. Where a later call takes a transaction hash, pass `transactionHash` of the receipt, not `hash` of the result. [Send safely](/tools/matic-js/start/send-safely) shows how to record what was sent, so that running a program again cannot send a transaction twice.
+
 **Parameters**
 
 <ResponseField name={"params"} id={"undelegate-params"} type={"UndelegateParams"} typeHref={"/tools/matic-js/reference/Staking/interfaces/UndelegateParams"} required>
@@ -455,7 +520,7 @@ delegateMatic(params: DelegateParams, options?: TxOptions): Promise<TxResult>
 ```
 
 Approve the StakeManager to
-spend the MATIC first with `StakingClient.matic.approveStakeManager`. To
+spend the MATIC first with `staking.matic.approveStakeManager`. To
 delegate POL, use [ValidatorShare.delegate](/tools/matic-js/reference/Staking/interfaces/ValidatorShare#delegate).
 
 **Parameters**

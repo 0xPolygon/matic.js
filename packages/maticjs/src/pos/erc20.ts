@@ -224,6 +224,10 @@ export class ERC20 {
    * On an Ethereum handle the spender defaults to the bridge's predicate for
    * this token, which is the approval `deposit` needs, so call it before
    * depositing. On a Polygon handle you must pass `options.spenderAddress`.
+   *
+   * Example, the whole of `examples/tx-options.ts`:
+   *
+   * {@includeCode ../../examples/tx-options.ts}
    * @param amount Amount to approve, in the token's base units.
    * @param options Optional `spenderAddress` (0x-prefixed) to approve instead of the bridge predicate, plus per-call overrides; see `TxOptions`.
    * @returns The sent transaction: its `hash`, and `confirmed()`, which resolves with the receipt once it is mined.
@@ -379,6 +383,10 @@ export class ERC20 {
    * Use it to sign through a smart-contract wallet such as a Safe, to batch it
    * with other calls, or to show it to the user before they sign. It takes the
    * same arguments as `deposit` and applies the same checks.
+   *
+   * Example, the whole of `examples/prepare-and-send.ts`:
+   *
+   * {@includeCode ../../examples/prepare-and-send.ts}
    * @param amount Amount to deposit, in the token's base units.
    * @param userAddress Address that receives the tokens on Polygon, 0x-prefixed.
    * @param options Optional overrides; only `value` is used. `from` and the other fields are ignored: the transaction returned has no sender, gas, fee or nonce fields.

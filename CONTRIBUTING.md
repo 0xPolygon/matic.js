@@ -30,3 +30,7 @@ _Note: Don't push changes to `master` branch directly. Write proper description 
 ## Updating `@polygonlabs/meta`
 
 Do not bump `@polygonlabs/meta` by hand or merge a Dependabot bump of it. The `meta sync` workflow (`.github/workflows/meta-sync.yml`) opens a draft pull request daily when a new release exists, with the regenerated ABIs, a changeset and a summary of what moved. See [`.github/scripts/meta-sync/README.md`](.github/scripts/meta-sync/README.md) for how it works and how to rehearse it.
+
+## Publishing the docs
+
+A release of `@polygonlabs/maticjs` copies the generated docs in `packages/maticjs/docs/reference/` to the docs site. The `docs sync` workflow (`.github/workflows/docs-sync.yml`) opens or updates a draft pull request in `0xPolygon/new-polygon-docs` when a `@polygonlabs/maticjs@X.Y.Z` tag is pushed. Edit the pages here, never in the docs repository, or the next sync overwrites the edit. See [`.github/scripts/docs-sync/README.md`](.github/scripts/docs-sync/README.md) for what it copies, its one-time setup and how to rehearse it.

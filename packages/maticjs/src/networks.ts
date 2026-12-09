@@ -40,6 +40,10 @@ export const ADDRESS_INDEX_PATH: Record<Network, string> = {
  * from `@polygonlabs/maticjs/abi`. The fields marked optional are not
  * deployed or listed on every network; all others are required to use
  * the bridge.
+ *
+ * Example, the whole of `examples/addresses-override.ts`:
+ *
+ * {@includeCode ../examples/addresses-override.ts}
  * @group Advanced
  */
 export interface NetworkAddresses {

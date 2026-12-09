@@ -23,7 +23,8 @@
          "tools/matic-js/start/send-safely"
         ],
         "expanded": true
-       }
+       },
+       "tools/matic-js/migrate-from-3x"
       ]
      },
      {
@@ -144,37 +145,47 @@
           ]
          },
          {
-          "group": "Results",
+          "group": "Delegate",
           "pages": [
+           "tools/matic-js/reference/Staking/interfaces/DelegateParams",
            "tools/matic-js/reference/Staking/interfaces/DelegatorStake",
+           "tools/matic-js/reference/Staking/interfaces/MigrateDelegationParams"
+          ]
+         },
+         {
+          "group": "Undelegate",
+          "pages": [
+           "tools/matic-js/reference/Staking/interfaces/ClaimUndelegatedParams",
            "tools/matic-js/reference/Staking/interfaces/Unbond",
+           "tools/matic-js/reference/Staking/interfaces/UndelegateParams"
+          ]
+         },
+         {
+          "group": "Find a validator",
+          "pages": [
+           "tools/matic-js/reference/Staking/interfaces/ValidatorIdParams",
            "tools/matic-js/reference/Staking/interfaces/ValidatorInfo"
           ]
          },
          {
-          "group": "Parameters",
+          "group": "Run a validator",
           "pages": [
-           "tools/matic-js/reference/Staking/interfaces/ClaimUndelegatedParams",
-           "tools/matic-js/reference/Staking/interfaces/DelegateParams",
-           "tools/matic-js/reference/Staking/interfaces/DelegateWithPermitParams",
-           "tools/matic-js/reference/Staking/interfaces/MigrateDelegationParams",
-           "tools/matic-js/reference/Staking/interfaces/PreparePermitParams",
            "tools/matic-js/reference/Staking/interfaces/RestakeParams",
            "tools/matic-js/reference/Staking/interfaces/StakeForParams",
            "tools/matic-js/reference/Staking/interfaces/TopUpHeimdallFeeParams",
-           "tools/matic-js/reference/Staking/interfaces/UndelegateParams",
            "tools/matic-js/reference/Staking/interfaces/UpdateCommissionRateParams",
-           "tools/matic-js/reference/Staking/interfaces/UpdateSignerParams",
-           "tools/matic-js/reference/Staking/interfaces/ValidatorIdParams"
+           "tools/matic-js/reference/Staking/interfaces/UpdateSignerParams"
           ]
          },
          {
           "group": "Permit (EIP-2612)",
           "pages": [
            "tools/matic-js/reference/Staking/functions/splitSignature",
+           "tools/matic-js/reference/Staking/interfaces/DelegateWithPermitParams",
            "tools/matic-js/reference/Staking/interfaces/PermitMessage",
            "tools/matic-js/reference/Staking/interfaces/PermitSignature",
-           "tools/matic-js/reference/Staking/interfaces/PermitTypedData"
+           "tools/matic-js/reference/Staking/interfaces/PermitTypedData",
+           "tools/matic-js/reference/Staking/interfaces/PreparePermitParams"
           ]
          }
         ]

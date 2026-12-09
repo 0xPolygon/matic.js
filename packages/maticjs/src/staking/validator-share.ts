@@ -27,7 +27,11 @@ import { pinChainId } from './stake-manager.js';
  * `stakeManager.getWithdrawalDelay()` and the epoch with
  * `stakeManager.getCurrentEpoch()`), so a UI showing the unlock time must add
  * the delay itself.
- * @group Results
+ *
+ * Example, the whole of `examples/staking-undelegate.ts`:
+ *
+ * {@includeCode ../../examples/staking-undelegate.ts}
+ * @group Undelegate
  */
 export interface Unbond {
   /** Number of validator shares burned by the undelegation. */
@@ -41,7 +45,7 @@ export interface Unbond {
  *
  * Returned by {@link ValidatorShare.getTotalStake}. Use `stake` to show how
  * much a delegator has staked with the validator.
- * @group Results
+ * @group Delegate
  */
 export interface DelegatorStake {
   /** The delegator's stake, in token base units (wei). */
@@ -56,7 +60,7 @@ export interface DelegatorStake {
  * Taken by {@link ValidatorShare.delegate} (POL),
  * {@link ValidatorShare.delegateMatic} (MATIC) and their `prepare` versions.
  * {@link DelegateWithPermitParams} extends it.
- * @group Parameters
+ * @group Delegate
  */
 export interface DelegateParams {
   /** Amount to delegate, in token base units (wei). */
@@ -70,9 +74,9 @@ export interface DelegateParams {
  *
  * Taken by {@link ValidatorShare.delegateWithPermit} and
  * {@link ValidatorShare.prepareDelegateWithPermit}. Build the permit with
- * `StakingClient.pol.preparePermit`, sign it with your wallet, and get `v`,
+ * `staking.pol.preparePermit`, sign it with your wallet, and get `v`,
  * `r` and `s` from {@link splitSignature}.
- * @group Parameters
+ * @group Permit (EIP-2612)
  */
 export interface DelegateWithPermitParams extends DelegateParams {
   /** The permit deadline that was signed, in Unix seconds. It must equal the signed message's `deadline`: `message.deadline` of the typed data `preparePermit` returned. */
@@ -90,7 +94,11 @@ export interface DelegateWithPermitParams extends DelegateParams {
  *
  * Taken by {@link ValidatorShare.undelegate} and
  * {@link ValidatorShare.prepareUndelegate}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-undelegate.ts`:
+ *
+ * {@includeCode ../../examples/staking-undelegate.ts}
+ * @group Undelegate
  */
 export interface UndelegateParams {
   /** Amount of stake to undelegate, in token base units (wei). */
@@ -104,7 +112,11 @@ export interface UndelegateParams {
  *
  * Taken by {@link ValidatorShare.claimUndelegated} and
  * {@link ValidatorShare.prepareClaimUndelegated}.
- * @group Parameters
+ *
+ * Example, the whole of `examples/staking-undelegate.ts`:
+ *
+ * {@includeCode ../../examples/staking-undelegate.ts}
+ * @group Undelegate
  */
 export interface ClaimUndelegatedParams {
   /** The unbond nonce of the undelegation to claim. {@link ValidatorShare.getUnbondNonce} returns the latest one. */
@@ -169,7 +181,7 @@ export class ValidatorShare {
    * Delegates MATIC to this validator.
    *
    * Approve the StakeManager to
-   * spend the MATIC first with `StakingClient.matic.approveStakeManager`. To
+   * spend the MATIC first with `staking.matic.approveStakeManager`. To
    * delegate POL, use {@link ValidatorShare.delegate}.
    * @param params - The amount and the minimum shares to mint.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
@@ -215,7 +227,7 @@ export class ValidatorShare {
    * Delegates POL to this validator.
    *
    * Approve the StakeManager
-   * to spend the POL first with `StakingClient.pol.approveStakeManager`, or
+   * to spend the POL first with `staking.pol.approveStakeManager`, or
    * use {@link ValidatorShare.delegateWithPermit} to skip the approval. Check
    * the minimum with {@link ValidatorShare.getMinAmount}.
    * @param params - The amount and the minimum shares to mint.
@@ -261,7 +273,7 @@ export class ValidatorShare {
   /**
    * Delegates POL with a signed permit instead of a prior approval.
    *
-   * Build the permit with `StakingClient.pol.preparePermit`, sign it with your
+   * Build the permit with `staking.pol.preparePermit`, sign it with your
    * wallet and split the signature with {@link splitSignature}. Use this only
    * with an externally owned account: a smart-contract wallet's signature
    * fails the token's check on-chain, so approve and call
@@ -368,6 +380,10 @@ export class ValidatorShare {
    * locked for the withdrawal delay; afterwards claim them with
    * {@link ValidatorShare.claimUndelegated}, using the nonce from
    * {@link ValidatorShare.getUnbondNonce}.
+   *
+   * Example, the whole of `examples/staking-undelegate.ts`:
+   *
+   * {@includeCode ../../examples/staking-undelegate.ts}
    * @param params - The amount to undelegate and the maximum shares to burn.
    * @param options - Optional transaction overrides such as `gasLimit`, fees, `nonce` or `from`. `chainId` defaults to Ethereum's (Sepolia's on amoy), so the send is refused if the wallet is on another chain.
    * @returns The broadcast transaction: `hash` is available at once and `confirmed()` waits for the receipt.
