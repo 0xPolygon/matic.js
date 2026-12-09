@@ -171,7 +171,7 @@ export const main = () => {
   const out = resolveOutDir({ out: args.out });
 
   const baseRef = args.baseRef ?? process.env.DOCS_SYNC_BASE_REF ?? DEFAULT_BASE_REF;
-  // An empty input (a tag push, the schedule) is the release source.
+  // An empty input (a tag push) is the release source.
   const source = args.source ?? (process.env.DOCS_SYNC_SOURCE || 'release');
   if (!SOURCES.includes(source)) throw new Error(`source must be one of ${SOURCES.join(', ')}`);
   checkSourceRef({ source, ref: args.ref ?? process.env.GITHUB_REF });

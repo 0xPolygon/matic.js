@@ -4,11 +4,6 @@ on:
   push:
     tags:
       - '@polygonlabs/maticjs@*'
-  # A backstop for a tag push that failed (the App secrets were missing, the
-  # docs repository was unreachable): the highest stable tag is synced again,
-  # and a day with nothing new ends green.
-  schedule:
-    - cron: '41 5 * * *'
   workflow_dispatch:
     inputs:
       target_version:

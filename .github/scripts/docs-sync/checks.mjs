@@ -61,7 +61,7 @@ export const MASTER_REF = 'refs/heads/master';
 /**
  * A `master` source syncs the docs of the branch tip, which no release backs,
  * so only a person's manual run from that branch may ask for it. A tag push
- * runs from a tag ref, and the schedule never asks, but the ref is checked
+ * runs from a tag ref and never asks, but the ref is checked
  * rather than trusted: this runs in `prepare` and again in the validation step
  * before the App token, on the ref GitHub reports for the run.
  */

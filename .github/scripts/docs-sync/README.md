@@ -29,8 +29,7 @@ copied.
 ## When it runs
 
 - A push of a tag matching `@polygonlabs/maticjs@*`.
-- A daily run, a backstop for a tag run that failed. A day with nothing new ends green.
-- `workflow_dispatch`, with an optional exact `target_version` and a `dry_run` flag.
+- `workflow_dispatch`, with an optional exact `target_version`, a `source` and a `dry_run` flag. A tag run that failed is retried by dispatching `source=release`.
 
 With no `target_version` the target is the highest **stable** `@polygonlabs/maticjs@X.Y.Z` tag **whose commit is
 on `origin/master`** (`git merge-base --is-ancestor`). Prereleases are ignored, and the order tags were pushed
@@ -39,7 +38,7 @@ unmerged commit (`@polygonlabs/maticjs@99.0.0`, say) is skipped, and an explicit
 not on `origin/master` fails the run. An explicit `target_version` must be an exact stable version that has
 a tag; it may be older than the highest, because it is a person's decision.
 
-`source=master` exists so a docs-only change needs no release: it syncs the docs at the current tip of `origin/master` and labels the pull request as unreleased, and the person who dispatches it confirms that master holds no API change that is not yet published. A tag push and the daily run stay release-only, and `source=master` is refused unless the run is on `refs/heads/master`, in `prepare` and again in the validation step before the App token.
+`source=master` exists so a docs-only change needs no release: it syncs the docs at the current tip of `origin/master` and labels the pull request as unreleased, and the person who dispatches it confirms that master holds no API change that is not yet published. A tag push stays release-only, and `source=master` is refused unless the run is on `refs/heads/master`, in `prepare` and again in the validation step before the App token.
 
 A dry run uses the branch `docs/matic-js-sync-dryrun` and a `[dry run]` title, and it requests no review. Close
 its pull request and delete the branch afterwards; the script never does.
@@ -109,8 +108,7 @@ cannot stop a hostile tag: whoever controls the commit controls the check. The c
 code. The tag ruleset (creation restricted to the release App) decides who can create a release tag, and the
 `docs-sync` environment (deployment refs `master` and the release tags only, administrator bypass off) decides
 which refs can reach the secrets; see "Required settings before the first run". The check that the tag's commit
-is on `origin/master` guards the scheduled and manual runs, which run the scripts of `master`, against choosing
-a stray tag.
+is on `origin/master` guards the manual runs, which run the scripts of `master`, against choosing a stray tag.
 
 ## How the commit is made
 
@@ -148,8 +146,8 @@ they are.
 - **Tag ruleset** on `refs/tags/@polygonlabs/maticjs@*` in `0xPolygon/matic.js` that restricts creation,
   update and deletion, with only the changeset release App allowed to bypass. Without it anyone who can push
   tags can start a run on a commit of their choice, with the scripts of that commit. This ruleset and the
-  environment below are the control; the `origin/master` check in `prepare` only keeps the scheduled and manual
-  runs, which use the scripts of `master`, from choosing a stray tag.
+  environment below are the control; the `origin/master` check in `prepare` only keeps the manual runs, which use
+  the scripts of `master`, from choosing a stray tag.
 - **The `docs-sync` environment**, created **before this pull request merges**, with deployment refs limited
   to the branch `master` and the tags `@polygonlabs/maticjs@*` only, and administrator bypass off. A job that
   names an environment that does not exist creates it with no protection, so create it first.
