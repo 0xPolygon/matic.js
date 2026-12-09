@@ -23,7 +23,8 @@
          "tools/matic-js/start/send-safely"
         ],
         "expanded": true
-       }
+       },
+       "tools/matic-js/migrate-from-3x"
       ]
      },
      {
