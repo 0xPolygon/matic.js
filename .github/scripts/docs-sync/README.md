@@ -89,7 +89,9 @@ of the docs repository.
   "Code" means fenced blocks and inline code, read as CommonMark reads them: a backtick fence whose info
   string holds a backtick is not a fence, and inside a tag or a `{ }` expression a backtick is not code, so
   it cannot hide an attribute. The message names the path and line, never the line's text. This is a list of
-  what the generator never writes, not a sanitiser; the review is the control for everything else.
+  what the generator never writes, not a sanitiser, and it does not read a fence line inside a multi-line
+  attribute, a scheme hidden by an entity or a tab, `<form action>`, `<animate values>` or `<img title=">"
+onerror=...>`; the review is the control for everything else.
 - A `docs.json` that is not valid JSON fails with a fixed message, not the parser's, because the parser quotes
   the text around the error and the docs repository is private.
 - The title and body are rendered by `render.mjs` from the validated version, commit and counts. Nothing from

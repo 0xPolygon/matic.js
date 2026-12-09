@@ -277,7 +277,7 @@ const CONTENT_RULES = [
   { name: 'an export statement', test: /^[ \t]*export\b/m },
   {
     name: 'a javascript:, vbscript: or data: URL',
-    test: /(?:\]\(|\b(?:href|src)\s*=\s*["'{]?|^[ \t]*\[[^\]]+\]:)\s*(?:javascript|vbscript|data)\s*:/im
+    test: /(?:\]\(|\b(?:href|src)\s*=\s*(?:\{\s*)?["']?|^[ \t]*\[[^\]]+\]:)\s*(?:javascript|vbscript|data)\s*:/im
   },
   {
     name: 'an event handler attribute',
@@ -339,6 +339,40 @@ const tagEnd = ({ text, start }) => {
   return text.length;
 };
 
+/** Whether an odd number of backslashes comes right before `index`. */
+const isEscaped = ({ text, index }) => {
+  let count = 0;
+  while (text[index - 1 - count] === '\\') count += 1;
+  return count % 2 === 1;
+};
+
+// A line that starts a new block, so it does not continue the paragraph above:
+// a heading, a list item, a quote, an HTML tag, a table row or a fence.
+const BLOCK_START = /^[ \t]*(?:#|[-*+](?:\s|$)|\d+[.)](?:\s|$)|>|<|\||`{3,}|~{3,})/;
+
+/**
+ * The index where an inline code span that opens on the line of `from` must
+ * close by. A span ends with its line, except that it may continue onto the
+ * next line when that is a plain continuation of the same paragraph: not blank,
+ * and not the start of another block. A heading or a table row has no
+ * continuation line. Without the limit, one stray backtick in a heading or a
+ * list item would blank everything up to the next blank line, hiding markup
+ * the renderer reads.
+ */
+const spanLimit = ({ text, from }) => {
+  const lineStart = text.lastIndexOf('\n', from - 1) + 1;
+  let end = text.indexOf('\n', from);
+  if (end < 0 || /^[ \t]*(?:#|\|)/.test(text.slice(lineStart, end)))
+    return end < 0 ? text.length : end;
+  for (;;) {
+    const next = text.indexOf('\n', end + 1);
+    const line = text.slice(end + 1, next < 0 ? text.length : next);
+    if (line.trim() === '' || BLOCK_START.test(line)) return end;
+    if (next < 0) return text.length;
+    end = next;
+  }
+};
+
 const blank = ({ span }) => span.replace(/[^\n]/g, ' ');
 
 /**
@@ -356,10 +390,13 @@ const scrubProse = ({ text }) => {
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
-    if (ch === '`') {
+    if (ch === '`' && isEscaped({ text, index: i })) {
+      // An escaped backtick is a character, not the start of a span.
+      scrubbed += ch;
+      i += 1;
+    } else if (ch === '`') {
       const run = /^`+/.exec(text.slice(i))[0].length;
-      const stop = /\n[ \t]*\n/.exec(text.slice(i + run));
-      const room = stop ? i + run + stop.index : text.length;
+      const room = spanLimit({ text, from: i + run });
       const closer = new RegExp('(?<!`)`{' + run + '}(?!`)', 'g');
       closer.lastIndex = i + run;
       const found = closer.exec(text);

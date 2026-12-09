@@ -551,6 +551,79 @@ describe('checkContent', () => {
     );
   });
 
+  it('sees a javascript:, vbscript: or data: URL written as a literal inside { }', () => {
+    for (const text of [
+      '<a href={"javascript:alert(1)"}>x</a>',
+      "<a href={'javascript:alert(1)'}>x</a>",
+      '<a href={ "javascript:alert(1)" }>x</a>',
+      '<a href={\n  "javascript:alert(1)"\n}>x</a>',
+      '<img src={"data:image/svg+xml,x"} />',
+      '<a href={"vbscript:x"}>x</a>',
+      "<a href={ 'JavaScript:alert(1)' }>x</a>"
+    ]) {
+      expect(() => checkContent({ path: page, text: `# T\n\n${text}\n` }), text).throw(
+        `${page}:3 holds a javascript:`
+      );
+    }
+    for (const text of [
+      '<a href={"https://example.com"}>x</a>',
+      '<a href={"/tools/matic-js/errors"}>x</a>'
+    ]) {
+      expect(() => checkContent({ path: page, text: `# T\n\n${text}\n` }), text).not.throw();
+    }
+  });
+
+  it('ends an inline code span at the end of its line unless a plain paragraph line follows', () => {
+    // The backtick that ends the line with the tag is what would close a span
+    // opened above it and blank the tag.
+    const hidden = '<a href="javascript:alert(1)">x</a> `';
+    for (const text of [
+      `# \`a\n${hidden}\n`,
+      `- \`a\n${hidden}\n`,
+      `1. \`a\n${hidden}\n`,
+      `> \`a\n${hidden}\n`,
+      `| \`a |\n${hidden}\n`,
+      `a \`b\nc\n${hidden}\n`,
+      `a \`b\n# c\n${hidden}\n`,
+      `a \`b\n- c\n${hidden}\n`,
+      `a \`b\n> c\n${hidden}\n`,
+      `a \`b\n1) c\n${hidden}\n`,
+      `a \`b\n| c |\n${hidden}\n`,
+      `a \`b\n\`\`\`\nc\n\`\`\`\n${hidden}\n`,
+      // A heading is one line: it has no continuation, even onto plain text.
+      `# a \`b\nc\n${hidden}\n`,
+      `# a \`b\nc d \`\n${hidden}\n`
+    ]) {
+      expect(() => checkContent({ path: page, text }), text).throw('holds');
+    }
+  });
+
+  it('lets an inline code span continue onto a plain paragraph line, as one generated page needs', () => {
+    const text = [
+      'Call it after `getDepositStatus` answered `{ deposited: false, reason:',
+      "'delivery-failed', replayable: true }`, with the same hash.",
+      ''
+    ].join('\n');
+    expect(() => checkContent({ path: page, text })).not.throw();
+    expect(() => checkContent({ path: page, text: 'a `<script>\nb\nc</script>` d\n' })).not.throw();
+  });
+
+  it('does not let an escaped backtick open an inline code span', () => {
+    for (const text of [
+      'a \\`b <script>alert(1)</script> c` d',
+      'a \\`<script>alert(1)</script>`',
+      'a \\\\\\`<script>alert(1)</script>`'
+    ]) {
+      expect(() => checkContent({ path: page, text: `${text}\n` }), text).throw(
+        `${page}:1 holds a script`
+      );
+    }
+    // Two backslashes are an escaped backslash: the backtick opens a span.
+    expect(() =>
+      checkContent({ path: page, text: 'a \\\\`<script>alert(1)</script>` d\n' })
+    ).not.throw();
+  });
+
   it('does not treat a backtick fence with a backtick in its info string as a fence', () => {
     for (const opener of ['```x`y', '````a`', '  ```js `']) {
       expect(
