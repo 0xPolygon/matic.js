@@ -17,8 +17,9 @@ interface Diff {
   unchanged: number;
 }
 interface Manifest {
-  version: string;
-  tag: string;
+  source: string;
+  version?: string;
+  tag?: string;
   commitSha: string;
   dryRun: boolean;
   nav: NavItem[];
@@ -46,6 +47,7 @@ interface ChecksModule {
   blobSha: (params: { buffer: Buffer }) => string;
   diffFileSets: (params: { existing: Map<string, string>; next: Map<string, Buffer> }) => Diff;
   checkContent: (params: { path: string; text: string }) => void;
+  checkSourceRef: (params: { source: string; ref: string | undefined }) => void;
   checkArtifact: (params: { manifest: unknown; readFile: (path: string) => Buffer }) => {
     files: Map<string, Buffer>;
   };
@@ -59,9 +61,15 @@ interface ChecksModule {
   }) => Promise<Map<string, string>>;
 }
 interface RenderModule {
-  renderTitle: (params: { version: string; dryRun: boolean }) => string;
+  renderTitle: (params: {
+    source: string;
+    version?: string;
+    commitSha?: string;
+    dryRun: boolean;
+  }) => string;
   renderBody: (params: {
-    version: string;
+    source: string;
+    version?: string;
     commitSha: string;
     runId: number;
     counts: { additions: number; changes: number; deletions: number };
@@ -75,6 +83,7 @@ const {
   blobSha,
   checkArtifact,
   checkContent,
+  checkSourceRef,
   compareVersions,
   diffFileSets,
   extractNav,
@@ -742,6 +751,7 @@ describe('checkArtifact', () => {
   const page = 'tools/matic-js/reference-overview.mdx';
   const snippet = 'snippets/matic-js/examples/client-viem.mdx';
   const manifest = (overrides?: Partial<Manifest>): Manifest => ({
+    source: 'release',
     version: '4.1.0',
     tag: `${PREFIX}4.1.0`,
     commitSha: COMMIT,
@@ -756,6 +766,29 @@ describe('checkArtifact', () => {
 
   it('returns the files of a valid artifact', () => {
     expect([...check().files.keys()]).deep.equal([page, snippet]);
+  });
+
+  it('accepts a master source with a commit and no version or tag', () => {
+    const master = { source: 'master', version: undefined, tag: undefined };
+    const checked = check(master);
+    expect(checked).include({ source: 'master', version: null, tag: null, commitSha: COMMIT });
+    expect([...checked.files.keys()]).deep.equal([page, snippet]);
+    expect(check({ source: 'release' })).include({ source: 'release', version: '4.1.0' });
+  });
+
+  it('accepts exactly the two sources, and a master source only with a commit id', () => {
+    for (const source of ['Master', 'tag', 'main', '', undefined as unknown as string]) {
+      expect(() => check({ source }), String(source)).throw('source is not one of release, master');
+    }
+    const master = { source: 'master', version: undefined, tag: undefined };
+    expect(() => check({ ...master, commitSha: 'master' })).throw('commit id');
+    expect(() => check({ ...master, commitSha: COMMIT.toUpperCase() })).throw('commit id');
+    expect(() => check({ ...master, commitSha: COMMIT.slice(0, 7) })).throw('commit id');
+  });
+
+  it('refuses a master source that names a version or a tag', () => {
+    expect(() => check({ source: 'master', tag: undefined })).throw('names a version or a tag');
+    expect(() => check({ source: 'master', version: undefined })).throw('names a version or a tag');
   });
 
   it('refuses a malformed manifest', () => {
@@ -879,6 +912,7 @@ describe('listFolder', () => {
 
 describe('renderTitle and renderBody', () => {
   const params = {
+    source: 'release',
     version: '4.1.0',
     commitSha: COMMIT,
     runId: 42,
@@ -888,10 +922,10 @@ describe('renderTitle and renderBody', () => {
   };
 
   it('renders the title and marks a dry run', () => {
-    expect(renderTitle({ version: '4.1.0', dryRun: false })).equal(
+    expect(renderTitle({ source: 'release', version: '4.1.0', dryRun: false })).equal(
       'docs(matic-js): sync the reference from @polygonlabs/maticjs 4.1.0'
     );
-    expect(renderTitle({ version: '4.1.0', dryRun: true })).equal(
+    expect(renderTitle({ source: 'release', version: '4.1.0', dryRun: true })).equal(
       '[dry run] docs(matic-js): sync the reference from @polygonlabs/maticjs 4.1.0'
     );
   });
@@ -910,13 +944,70 @@ describe('renderTitle and renderBody', () => {
     expect(renderBody({ ...params, docsJsonChanged: false })).include('`docs.json`: unchanged');
   });
 
+  it('titles a master sync as unreleased with the short commit', () => {
+    expect(renderTitle({ source: 'master', commitSha: COMMIT, dryRun: false })).equal(
+      'docs(matic-js): sync the reference from matic.js master aaaaaaa (unreleased)'
+    );
+    expect(renderTitle({ source: 'master', commitSha: COMMIT, dryRun: true })).equal(
+      '[dry run] docs(matic-js): sync the reference from matic.js master aaaaaaa (unreleased)'
+    );
+    expect(() => renderTitle({ source: 'master', commitSha: 'main', dryRun: false })).throw(
+      'commit'
+    );
+    expect(() => renderTitle({ source: 'tag', version: '4.1.0', dryRun: false })).throw('source');
+  });
+
+  it('says in the body of a master sync that it is not a release and has no version', () => {
+    const body = renderBody({ ...params, source: 'master', version: undefined });
+    expect(body).include('**This is not a release.**');
+    expect(body).include('- Version: unreleased');
+    expect(body).include(`https://github.com/0xPolygon/matic.js/commit/${COMMIT}`);
+    expect(body).include('from the `master` branch');
+    expect(body).not.include('@polygonlabs/maticjs@');
+    expect(body).not.include('matic.js tag');
+    // A release body keeps saying what it said.
+    expect(renderBody(params)).not.include('not a release');
+  });
+
+  it('refuses a body for an unknown source', () => {
+    expect(() => renderBody({ ...params, source: 'main' })).throw('source');
+  });
+
   it('refuses a value that is not a version, a commit id or a count', () => {
-    expect(() => renderTitle({ version: '4.1.0\n@evil', dryRun: false })).throw('version');
+    expect(() => renderTitle({ source: 'release', version: '4.1.0\n@evil', dryRun: false })).throw(
+      'version'
+    );
     expect(() => renderBody({ ...params, version: '4.1.0-pre.1' })).throw('version');
     expect(() => renderBody({ ...params, commitSha: 'abc' })).throw('commit');
     expect(() => renderBody({ ...params, runId: -1 })).throw('not a count');
     expect(() =>
       renderBody({ ...params, counts: { additions: 1.5, changes: 0, deletions: 0 } })
     ).throw('not a count');
+  });
+});
+
+describe('checkSourceRef', () => {
+  it('allows a master source only on refs/heads/master', () => {
+    expect(() => checkSourceRef({ source: 'master', ref: 'refs/heads/master' })).not.throw();
+    for (const ref of [
+      'refs/heads/main',
+      'refs/heads/master-2',
+      'refs/heads/feature/master',
+      'refs/tags/@polygonlabs/maticjs@4.1.0',
+      'refs/pull/1/merge',
+      'master',
+      '',
+      undefined
+    ]) {
+      expect(() => checkSourceRef({ source: 'master', ref }), String(ref)).throw(
+        'only allowed from refs/heads/master'
+      );
+    }
+  });
+
+  it('asks nothing of a release source', () => {
+    for (const ref of ['refs/heads/master', 'refs/tags/@polygonlabs/maticjs@4.1.0', undefined]) {
+      expect(() => checkSourceRef({ source: 'release', ref })).not.throw();
+    }
   });
 });

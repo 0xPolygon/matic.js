@@ -20,12 +20,14 @@ import { pathToFileURL } from 'node:url';
 
 import {
   checkArtifact,
+  checkSourceRef,
   DOCS_JSON,
   extractNav,
   FOLDERS,
   isCommitId,
   resolveTarget,
   SOURCE_DIR,
+  SOURCES,
   TAG_PREFIX
 } from './checks.mjs';
 
@@ -121,6 +123,12 @@ const parseArgs = ({ argv }) => {
     } else if (arg === '--base-ref') {
       i += 1;
       args.baseRef = argv[i];
+    } else if (arg === '--source') {
+      i += 1;
+      args.source = argv[i];
+    } else if (arg === '--ref') {
+      i += 1;
+      args.ref = argv[i];
     } else if (arg === '--dry-run') {
       args.dryRun = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -132,11 +140,13 @@ const parseArgs = ({ argv }) => {
   return args;
 };
 
-const HELP = `Usage: node prepare.mjs [--out DIR] [--target X.Y.Z] [--base-ref REF] [--dry-run]
+const HELP = `Usage: node prepare.mjs [--out DIR] [--source release|master] [--target X.Y.Z] [--base-ref REF] [--ref GITHUB_REF] [--dry-run]
 
 Reads packages/maticjs/docs/reference/{${FOLDERS.join(',')}} and docs.json at the tag of
 the highest stable ${TAG_PREFIX}X.Y.Z (or --target) and writes manifest.json and files/ to DIR.
 Only a tag whose commit is reachable from REF (default ${DEFAULT_BASE_REF}) can be the target.
+With --source master it reads them from the current tip of REF instead, for a docs change that has no
+release; it needs --ref refs/heads/master (in Actions, GITHUB_REF) and no --target.
 Run it in a clone that has the tags and that branch. It changes nothing in the repository.
 `;
 
@@ -161,21 +171,39 @@ export const main = () => {
   const out = resolveOutDir({ out: args.out });
 
   const baseRef = args.baseRef ?? process.env.DOCS_SYNC_BASE_REF ?? DEFAULT_BASE_REF;
-  const { version, tag } = resolveTarget({
-    tags: listTags({ cwd }),
-    requested,
-    isReleased: (candidate) => isOnBaseBranch({ cwd, tag: candidate, baseRef })
-  });
-  const commit = git({ cwd, args: ['rev-parse', '--verify', `${tag}^{commit}`] })
-    .toString('utf8')
-    .trim();
-  if (!isCommitId(commit)) throw new Error(`${tag} does not resolve to a commit`);
+  // An empty input (a tag push, the schedule) is the release source.
+  const source = args.source ?? (process.env.DOCS_SYNC_SOURCE || 'release');
+  if (!SOURCES.includes(source)) throw new Error(`source must be one of ${SOURCES.join(', ')}`);
+  checkSourceRef({ source, ref: args.ref ?? process.env.GITHUB_REF });
+
+  let version = null;
+  let tag = null;
+  let commit;
+  if (source === 'master') {
+    if (requested.trim() !== '')
+      throw new Error('target_version cannot be combined with source=master');
+    // Resolved once: the files and the navigation are read from this commit
+    // and it is the one the manifest records, even if the branch moves on.
+    commit = git({ cwd, args: ['rev-parse', '--verify', `${baseRef}^{commit}`] })
+      .toString('utf8')
+      .trim();
+  } else {
+    ({ version, tag } = resolveTarget({
+      tags: listTags({ cwd }),
+      requested,
+      isReleased: (candidate) => isOnBaseBranch({ cwd, tag: candidate, baseRef })
+    }));
+    commit = git({ cwd, args: ['rev-parse', '--verify', `${tag}^{commit}`] })
+      .toString('utf8')
+      .trim();
+  }
+  if (!isCommitId(commit)) throw new Error(`${tag ?? baseRef} does not resolve to a commit`);
 
   const files = readTagFiles({ cwd, commit });
   const nav = readTagNav({ cwd, commit });
   const manifest = {
-    version,
-    tag,
+    source,
+    ...(source === 'release' ? { version, tag } : {}),
     commitSha: commit,
     dryRun,
     nav,
@@ -191,8 +219,10 @@ export const main = () => {
     writeFileSync(target, buffer);
   }
   writeFileSync(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  setOutputs({ values: { version, commit_sha: commit } });
-  console.log(`Prepared ${tag} (${commit.slice(0, 12)}): ${files.size} files.`);
+  setOutputs({ values: { source, version: version ?? 'unreleased', commit_sha: commit } });
+  console.log(
+    `Prepared ${tag ?? `master ${baseRef}`} (${commit.slice(0, 12)}): ${files.size} files.`
+  );
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

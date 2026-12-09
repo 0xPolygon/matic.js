@@ -303,6 +303,7 @@ afterAll(() => {
 });
 
 interface ManifestOptions {
+  source?: 'release' | 'master';
   version?: string;
   dryRun?: boolean;
   files?: Record<string, string>;
@@ -320,6 +321,7 @@ const NAV = [
 ];
 
 const makeArtifact = ({
+  source = 'release',
   version = '4.1.0',
   dryRun = false,
   files = NEW_FILES,
@@ -335,8 +337,8 @@ const makeArtifact = ({
   writeFileSync(
     join(out, 'manifest.json'),
     JSON.stringify({
-      version,
-      tag: `@polygonlabs/maticjs@${version}`,
+      source,
+      ...(source === 'release' ? { version, tag: `@polygonlabs/maticjs@${version}` } : {}),
       commitSha: COMMIT_SHA,
       dryRun,
       nav,
@@ -388,11 +390,19 @@ class Core {
   }
 }
 
-const run = async ({ repo, out }: { repo: DocsRepo; out: string }) => {
+const run = async ({
+  repo,
+  out,
+  ref = 'refs/heads/master'
+}: {
+  repo: DocsRepo;
+  out: string;
+  ref?: string;
+}) => {
   const core = new Core();
   process.env.DOCS_SYNC_OUT = out;
   process.env.DOCS_SYNC_APP_SLUG = 'docs-sync-bot';
-  await openPr({ github: repo.api(), context: { runId: 99 }, core });
+  await openPr({ github: repo.api(), context: { runId: 99, ref }, core });
   return core;
 };
 
@@ -512,6 +522,70 @@ describe('open-pr.cjs', () => {
     expect(core.log).to.include('nothing to do');
     expect([...repo.refs.keys()]).to.deep.equal(['main']);
     expect(repo.prs).lengthOf(0);
+  });
+
+  describe('a master source', () => {
+    const master = { source: 'master' as const };
+
+    it('opens a draft pull request that says it is the docs at a master commit and not a release', async () => {
+      const core = await run({ repo, out: makeArtifact(master) });
+      expect(core.failures).to.deep.equal([]);
+      expect(repo.prs).lengthOf(1);
+      const [pr] = repo.prs;
+      expect(pr).to.include({
+        state: 'open',
+        draft: true,
+        title: 'docs(matic-js): sync the reference from matic.js master ccccccc (unreleased)'
+      });
+      expect(pr?.body).include('**This is not a release.**');
+      expect(pr?.body).include('- Version: unreleased');
+      expect(pr?.body).include(`/commit/${COMMIT_SHA}`);
+      expect(pr?.body).not.include('@polygonlabs/maticjs@');
+      expect(pr?.reviewers).to.deep.equal(['product-applications']);
+      expect(core.log).include('matic.js master cccccccccccc (unreleased)');
+      // The same files and navigation land on the branch as for a release.
+      expect(repo.files({ ref: BRANCH }).get('tools/matic-js/reference/A.mdx')).equal('# A\n');
+    });
+
+    it('uses the scratch branch, the dry run title and no reviewer for a master dry run', async () => {
+      await run({ repo, out: makeArtifact({ ...master, dryRun: true }) });
+      expect([...repo.refs.keys()].sort()).to.deep.equal(['docs/matic-js-sync-dryrun', 'main']);
+      expect(repo.prs[0]?.title).to.match(
+        /^\[dry run\] docs\(matic-js\): sync the reference from matic\.js master/
+      );
+      expect(repo.prs[0]?.reviewers).to.deep.equal([]);
+    });
+
+    it('is refused, before any write, when the run is not on refs/heads/master', async () => {
+      for (const ref of ['refs/heads/feature', 'refs/tags/@polygonlabs/maticjs@4.1.0', '']) {
+        const core = await run({ repo, out: makeArtifact(master), ref });
+        expect(core.failures.join('\n'), ref).include('only allowed from refs/heads/master');
+        expect([...repo.refs.keys()]).to.deep.equal(['main']);
+        expect(repo.prs).lengthOf(0);
+      }
+    });
+
+    it('is refused when the manifest also names a version or a tag', async () => {
+      const core = await run({
+        repo,
+        out: makeArtifact({
+          ...master,
+          extra: { version: '4.1.0', tag: '@polygonlabs/maticjs@4.1.0' }
+        })
+      });
+      expect(core.failures.join('\n')).include('names a version or a tag');
+      expect([...repo.refs.keys()]).to.deep.equal(['main']);
+    });
+
+    it('does not apply the master rule to a release', async () => {
+      const core = await run({
+        repo,
+        out: makeArtifact(),
+        ref: 'refs/tags/@polygonlabs/maticjs@4.1.0'
+      });
+      expect(core.failures).to.deep.equal([]);
+      expect(repo.prs).lengthOf(1);
+    });
   });
 
   it('uses the scratch branch and a dry run title for a dry run', async () => {

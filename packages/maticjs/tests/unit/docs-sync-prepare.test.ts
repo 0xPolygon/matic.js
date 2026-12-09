@@ -198,13 +198,21 @@ describe('prepare.mjs reading a tag', () => {
       git({ cwd, args: ['checkout', '-q', 'master'] });
       return { cwd, released, stray };
     };
-    const prepare = ({ cwd, args }: { cwd: string; args: string[] }) => {
+    const prepare = ({
+      cwd,
+      args,
+      env
+    }: {
+      cwd: string;
+      args: string[];
+      env?: Record<string, string>;
+    }) => {
       const out = join(mkdtempSync(join(tmpdir(), 'docs-sync-out-test-')), 'out');
       created.push(join(out, '..'));
       const run = spawnSync(
         process.execPath,
         [prepareUrl.pathname, '--out', out, '--base-ref', 'master', ...args],
-        { cwd, encoding: 'utf8' }
+        { cwd, encoding: 'utf8', env: { ...process.env, ...env } }
       );
       return { run, out };
     };
@@ -243,6 +251,122 @@ describe('prepare.mjs reading a tag', () => {
       expect(run.status).equal(1);
       expect(run.stderr).include('not on the default branch');
       expect(existsSync(out)).equal(false);
+    });
+  });
+
+  describe('the master source', () => {
+    const MASTER = { GITHUB_REF: 'refs/heads/master', DOCS_SYNC_SOURCE: 'master' };
+
+    // A tag marks release 4.1.0; master has since changed a page and holds a
+    // new one, and there is a branch with yet another change.
+    const makeMasterRepo = () => {
+      const cwd = makeRepo({ files: baseFiles });
+      const released = commitAll({ cwd, message: 'release' });
+      git({ cwd, args: ['tag', '@polygonlabs/maticjs@4.1.0', released] });
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/A.mdx'), '# A on master\n');
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/B.mdx'), '# B on master\n');
+      writeFileSync(
+        join(cwd, SOURCE, 'docs.json'),
+        docsJson(['tools/matic-js/reference/A', 'tools/matic-js/reference/B'])
+      );
+      const tip = commitAll({ cwd, message: 'docs only' });
+      git({ cwd, args: ['checkout', '-q', '-b', 'topic'] });
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/A.mdx'), '# A on topic\n');
+      commitAll({ cwd, message: 'topic' });
+      git({ cwd, args: ['checkout', '-q', 'master'] });
+      return { cwd, released, tip };
+    };
+    const prepare = ({
+      cwd,
+      args = [],
+      env = MASTER
+    }: {
+      cwd: string;
+      args?: string[];
+      env?: Record<string, string>;
+    }) => {
+      const out = join(mkdtempSync(join(tmpdir(), 'docs-sync-out-test-')), 'out');
+      created.push(join(out, '..'));
+      const run = spawnSync(
+        process.execPath,
+        [prepareUrl.pathname, '--out', out, '--base-ref', 'master', ...args],
+        { cwd, encoding: 'utf8', env: { ...process.env, DOCS_SYNC_SOURCE: '', ...env } }
+      );
+      return { run, out };
+    };
+
+    it('reads the files and the navigation from the tip of master and records that commit, with no version or tag', () => {
+      const { cwd, tip } = makeMasterRepo();
+      const { run, out } = prepare({ cwd });
+      expect(run.status, run.stderr).equal(0);
+      const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+      expect(manifest).include({ source: 'master', commitSha: tip, dryRun: false });
+      expect(manifest).not.have.any.keys('version', 'tag');
+      expect(manifest.files).deep.equal([
+        'snippets/matic-js/examples/x.mdx',
+        'tools/matic-js/reference-overview.mdx',
+        'tools/matic-js/reference/A.mdx',
+        'tools/matic-js/reference/B.mdx'
+      ]);
+      expect(JSON.stringify(manifest.nav)).include('reference/B');
+      expect(readFileSync(join(out, 'files/tools/matic-js/reference/A.mdx'), 'utf8')).equal(
+        '# A on master\n'
+      );
+    });
+
+    it('works with no tag at all, and applies the dry run flag', () => {
+      const cwd = makeRepo({ files: baseFiles });
+      commitAll({ cwd, message: 'docs' });
+      const { run, out } = prepare({ cwd, args: ['--dry-run'] });
+      expect(run.status, run.stderr).equal(0);
+      expect(JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'))).include({
+        source: 'master',
+        dryRun: true
+      });
+    });
+
+    it('is refused unless the run is on refs/heads/master, and writes nothing', () => {
+      const { cwd } = makeMasterRepo();
+      for (const GITHUB_REF of ['refs/heads/topic', 'refs/tags/@polygonlabs/maticjs@4.1.0', '']) {
+        const { run, out } = prepare({ cwd, env: { ...MASTER, GITHUB_REF } });
+        expect(run.status, GITHUB_REF).equal(1);
+        expect(run.stderr, GITHUB_REF).include('only allowed from refs/heads/master');
+        expect(existsSync(out)).equal(false);
+      }
+    });
+
+    it('refuses a target_version together with the master source, and an unknown source', () => {
+      const { cwd } = makeMasterRepo();
+      const target = prepare({ cwd, args: ['--target', '4.1.0'] });
+      expect(target.run.status).equal(1);
+      expect(target.run.stderr).include('cannot be combined with source=master');
+      const unknown = prepare({ cwd, env: { ...MASTER, DOCS_SYNC_SOURCE: 'main' } });
+      expect(unknown.run.status).equal(1);
+      expect(unknown.run.stderr).include('source must be one of release, master');
+    });
+
+    it('leaves the release source as it was, whatever the ref, and keeps the tag-on-master rule', () => {
+      const { cwd, released } = makeMasterRepo();
+      for (const env of [
+        { GITHUB_REF: 'refs/tags/@polygonlabs/maticjs@4.1.0', DOCS_SYNC_SOURCE: '' },
+        { GITHUB_REF: 'refs/heads/master', DOCS_SYNC_SOURCE: 'release' }
+      ]) {
+        const { run, out } = prepare({ cwd, env });
+        expect(run.status, run.stderr).equal(0);
+        const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+        expect(manifest).include({ source: 'release', version: '4.1.0', commitSha: released });
+        expect(readFileSync(join(out, 'files/tools/matic-js/reference/A.mdx'), 'utf8')).equal(
+          '# A v1\n'
+        );
+      }
+      // A stray tag on the unmerged topic branch is still refused in release mode.
+      git({ cwd, args: ['tag', '@polygonlabs/maticjs@99.0.0', 'topic'] });
+      const stray = prepare({
+        cwd,
+        args: ['--target', '99.0.0'],
+        env: { GITHUB_REF: 'refs/heads/master', DOCS_SYNC_SOURCE: 'release' }
+      });
+      expect(stray.run.stderr).include('not on the default branch');
     });
   });
 });

@@ -15,6 +15,14 @@ on:
         description: 'Exact @polygonlabs/maticjs version X.Y.Z (default: the highest stable tag)'
         required: false
         type: string
+      source:
+        description: 'release: the docs at the tag of a release (default). master: the docs at the current tip of master, unreleased; run it from master only'
+        required: false
+        type: choice
+        options:
+          - release
+          - master
+        default: release
       dry_run:
         description: 'Use the scratch branch and a [dry run] title'
         required: false
@@ -53,6 +61,7 @@ jobs:
 
       - id: prepare
         env:
+          DOCS_SYNC_SOURCE: ${{ inputs.source }}
           DOCS_SYNC_TARGET: ${{ inputs.target_version }}
           DOCS_SYNC_DRY_RUN: ${{ inputs.dry_run }}
         run: node .github/scripts/docs-sync/prepare.mjs --out "$RUNNER_TEMP/docs-sync-out"

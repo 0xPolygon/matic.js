@@ -45,10 +45,17 @@ const readArtifactFile = ({ out, path }) => {
   return readRegular(real);
 };
 
-const readArtifact = async ({ out }) => {
-  const { checkArtifact } = await import(pathToFileURL(join(__dirname, 'checks.mjs')).href);
+// `ref` is the ref the workflow run is on (GITHUB_REF). A master source is
+// refused unless it is refs/heads/master, here as well as in `prepare`: this
+// runs before the App token is minted and does not trust the artifact's say-so.
+const readArtifact = async ({ out, ref }) => {
+  const { checkArtifact, checkSourceRef } = await import(
+    pathToFileURL(join(__dirname, 'checks.mjs')).href
+  );
   const manifest = JSON.parse(readRegular(join(out, 'manifest.json')).toString('utf8'));
-  return checkArtifact({ manifest, readFile: (path) => readArtifactFile({ out, path }) });
+  const artifact = checkArtifact({ manifest, readFile: (path) => readArtifactFile({ out, path }) });
+  checkSourceRef({ source: artifact.source, ref });
+  return artifact;
 };
 
 module.exports = { readArtifact };

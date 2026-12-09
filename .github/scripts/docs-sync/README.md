@@ -39,6 +39,8 @@ unmerged commit (`@polygonlabs/maticjs@99.0.0`, say) is skipped, and an explicit
 not on `origin/master` fails the run. An explicit `target_version` must be an exact stable version that has
 a tag; it may be older than the highest, because it is a person's decision.
 
+`source=master` exists so a docs-only change needs no release: it syncs the docs at the current tip of `origin/master` and labels the pull request as unreleased, and the person who dispatches it confirms that master holds no API change that is not yet published. A tag push and the daily run stay release-only, and `source=master` is refused unless the run is on `refs/heads/master`, in `prepare` and again in the validation step before the App token.
+
 A dry run uses the branch `docs/matic-js-sync-dryrun` and a `[dry run]` title, and it requests no review. Close
 its pull request and delete the branch afterwards; the script never does.
 

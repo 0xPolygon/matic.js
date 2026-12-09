@@ -55,6 +55,22 @@ export const isStableVersion = (version) => typeof version === 'string' && STABL
 
 export const tagFor = (version) => `${TAG_PREFIX}${version}`;
 
+export const SOURCES = ['release', 'master'];
+export const MASTER_REF = 'refs/heads/master';
+
+/**
+ * A `master` source syncs the docs of the branch tip, which no release backs,
+ * so only a person's manual run from that branch may ask for it. A tag push
+ * runs from a tag ref, and the schedule never asks, but the ref is checked
+ * rather than trusted: this runs in `prepare` and again in the validation step
+ * before the App token, on the ref GitHub reports for the run.
+ */
+export const checkSourceRef = ({ source, ref }) => {
+  if (source === 'master' && ref !== MASTER_REF) {
+    throw new Error(`source=master is only allowed from ${MASTER_REF}`);
+  }
+};
+
 export const isCommitId = (value) => typeof value === 'string' && COMMIT.test(value);
 
 /** A path the sync may write: an `.mdx` file below one of the two folders. */
@@ -506,9 +522,16 @@ export const checkContent = ({ path, text }) => {
  */
 export const checkArtifact = ({ manifest, readFile }) => {
   if (!isRecord(manifest)) throw new Error('manifest.json is not an object');
-  const { version, tag, commitSha, dryRun, nav, files: listed } = manifest;
-  if (!isStableVersion(version)) throw new Error('manifest.json version is not X.Y.Z');
-  if (tag !== tagFor(version)) throw new Error('manifest.json tag does not match its version');
+  const { source, version, tag, commitSha, dryRun, nav, files: listed } = manifest;
+  if (!SOURCES.includes(source)) {
+    throw new Error(`manifest.json source is not one of ${SOURCES.join(', ')}`);
+  }
+  if (source === 'release') {
+    if (!isStableVersion(version)) throw new Error('manifest.json version is not X.Y.Z');
+    if (tag !== tagFor(version)) throw new Error('manifest.json tag does not match its version');
+  } else if (version != null || tag != null) {
+    throw new Error('manifest.json names a version or a tag for a master source');
+  }
   if (!isCommitId(commitSha)) throw new Error('manifest.json commitSha is not a commit id');
   if (typeof dryRun !== 'boolean') throw new Error('manifest.json dryRun is not a boolean');
   validateNav({ nav });
@@ -545,7 +568,7 @@ export const checkArtifact = ({ manifest, readFile }) => {
   if (missing.length > 0) {
     throw new Error(`The navigation names ${missing.length} pages the file set lacks`);
   }
-  return { version, tag, commitSha, dryRun, nav, files };
+  return { source, version: version ?? null, tag: tag ?? null, commitSha, dryRun, nav, files };
 };
 
 /**

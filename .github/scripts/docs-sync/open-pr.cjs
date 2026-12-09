@@ -60,15 +60,21 @@ module.exports = async ({ github, context, core }) => {
   // before the first createRef or commit.
   let artifact;
   try {
-    artifact = await readArtifact({ out });
+    artifact = await readArtifact({ out, ref: context.ref });
   } catch (err) {
     core.setFailed(`Docs sync wrote nothing: ${err.message}`);
     return;
   }
-  const { version, commitSha, dryRun, nav, files } = artifact;
+  const { source, version, commitSha, dryRun, nav, files } = artifact;
   const branch = dryRun ? DRY_RUN_BRANCH : BRANCH;
-  const title = renderTitle({ version, dryRun });
-  core.info(`Syncing ${files.size} files from @polygonlabs/maticjs@${version}.`);
+  const title = renderTitle({ source, version, commitSha, dryRun });
+  core.info(
+    `Syncing ${files.size} files from ${
+      source === 'master'
+        ? `matic.js master ${commitSha.slice(0, 12)} (unreleased)`
+        : `@polygonlabs/maticjs@${version}`
+    }.`
+  );
 
   const { data: repository } = await github.rest.repos.get({ owner, repo });
   if (repository.default_branch !== DEFAULT_BRANCH) {
@@ -137,6 +143,7 @@ module.exports = async ({ github, context, core }) => {
   }
 
   const body = renderBody({
+    source,
     version,
     commitSha,
     runId: context.runId,

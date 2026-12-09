@@ -11,8 +11,9 @@ if (!out) {
   console.error('Usage: node validate.cjs <artifact directory>');
   process.exit(2);
 }
-readArtifact({ out }).then(
-  ({ version, files }) => console.log(`Artifact for ${version} is valid: ${files.size} files.`),
+readArtifact({ out, ref: process.env.GITHUB_REF }).then(
+  ({ version, files }) =>
+    console.log(`Artifact for ${version ?? 'master (unreleased)'} is valid: ${files.size} files.`),
   (err) => {
     console.error(`Docs sync refused the artifact: ${err.message}`);
     process.exit(1);
