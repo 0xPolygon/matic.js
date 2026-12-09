@@ -74,12 +74,18 @@ export const compareVersions = ({ a, b }) => {
 };
 
 /**
- * The version to sync. An exact `requested` version must be stable and have a
- * tag. With none, the highest stable tag wins: tags of prereleases are
- * ignored, and the order of tag pushes does not matter, so a late patch of an
- * older line can never move the docs backwards.
+ * The version to sync. An exact `requested` version must be stable, have a
+ * tag, and `isReleased(tag)` must hold for it. With none, the highest stable
+ * tag for which `isReleased` holds wins: tags of prereleases are ignored, and
+ * the order of tag pushes does not matter, so a late patch of an older line
+ * can never move the docs backwards.
+ *
+ * `isReleased` says whether the tag's commit is on the default branch. A tag
+ * can be pushed on any commit by anyone who may push tags, so a stray
+ * `@polygonlabs/maticjs@99.0.0` on an unmerged commit would otherwise be the
+ * highest tag and win; here it is skipped, and named when it is requested.
  */
-export const resolveTarget = ({ tags, requested }) => {
+export const resolveTarget = ({ tags, requested, isReleased }) => {
   const versions = tags
     .filter((tag) => tag.startsWith(TAG_PREFIX))
     .map((tag) => tag.slice(TAG_PREFIX.length))
@@ -90,10 +96,17 @@ export const resolveTarget = ({ tags, requested }) => {
       throw new Error(`target_version "${wanted}" is not an exact stable version (X.Y.Z)`);
     }
     if (!versions.includes(wanted)) throw new Error(`There is no tag ${tagFor(wanted)}`);
+    if (!isReleased(tagFor(wanted))) {
+      throw new Error(`The commit of ${tagFor(wanted)} is not on the default branch`);
+    }
     return { version: wanted, tag: tagFor(wanted) };
   }
-  const [highest] = [...versions].sort((a, b) => compareVersions({ a: b, b: a }));
-  if (highest === undefined) throw new Error(`There is no stable tag ${TAG_PREFIX}X.Y.Z`);
+  const highest = [...versions]
+    .sort((a, b) => compareVersions({ a: b, b: a }))
+    .find((version) => isReleased(tagFor(version)));
+  if (highest === undefined) {
+    throw new Error(`There is no stable tag ${TAG_PREFIX}X.Y.Z on the default branch`);
+  }
   return { version: highest, tag: tagFor(highest) };
 };
 
@@ -239,6 +252,90 @@ export const diffFileSets = ({ existing, next }) => {
   };
 };
 
+// Page content rules. They are a narrow deny-list, not a sanitiser: the docs
+// site renders MDX, which can carry script, so the sync refuses the
+// constructs that run code or load a foreign document and that the generator
+// never writes. Content inside a fenced code block, and inline code, is text
+// to the renderer, so it is not read. The pull request review in the docs
+// repository is the control for everything these patterns do not name.
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const INLINE_CODE = /`[^`\n]*`/g;
+const SNIPPET_IMPORT =
+  /^import\s+[A-Za-z_$][\w$]*\s+from\s+(['"])\/snippets\/matic-js\/(?!.*\.\.)[A-Za-z0-9_/.-]+\.mdx\1;?\s*$/;
+const CONTENT_RULES = [
+  {
+    name: 'a script, iframe, object or embed tag',
+    test: /<\s*(?:script|iframe|object|embed)\b/i
+  },
+  {
+    name: 'a component definition (export const or export default)',
+    test: /^[ \t]*export\s+(?:const|default)\b/m
+  },
+  {
+    name: 'a javascript:, vbscript: or data: URL',
+    test: /(?:\]\(|\b(?:href|src)\s*=\s*["'{]?|^[ \t]*\[[^\]]+\]:)\s*(?:javascript|vbscript|data)\s*:/im
+  },
+  {
+    name: 'an event handler attribute',
+    test: /<[A-Za-z][^>]*\son[a-z]+\s*=/i
+  },
+  { name: 'a dynamic import', test: /\bimport\s*\(/ }
+];
+
+/**
+ * The text of a page outside its fenced code blocks and inline code, one entry
+ * per line (`null` for a line inside a fence, so line numbers stay true). A
+ * fence closes at a line of the same character at least as long as its opener;
+ * one that never closes runs to the end, as the renderer reads it.
+ */
+const proseLines = ({ text }) => {
+  let open = null;
+  return text.split('\n').map((line) => {
+    const match = FENCE.exec(line);
+    if (open === null) {
+      if (match) {
+        open = match[1];
+        return null;
+      }
+      return line.replace(INLINE_CODE, '');
+    }
+    const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+    if (close && close[1][0] === open[0] && close[1].length >= open.length) open = null;
+    return null;
+  });
+};
+
+/**
+ * Throws if the page `path` holds a construct on the deny-list outside its
+ * code. Pages (`tools/matic-js/`) may import only a snippet of this package
+ * with an MDX import of `/snippets/matic-js/...`; snippets may import nothing
+ * outside a code fence. The message names the path, the line number and the
+ * rule, never the line.
+ */
+export const checkContent = ({ path, text }) => {
+  const isSnippet = path.startsWith('snippets/matic-js/');
+  const lines = proseLines({ text });
+  // The rules read the whole prose at once, because a tag can span lines; code
+  // lines are blanked, not removed, so a match's line number is the page's.
+  const prose = lines.map((line) => line ?? '').join('\n');
+  for (const { name, test } of CONTENT_RULES) {
+    const match = test.exec(prose);
+    if (match) {
+      const line = prose.slice(0, match.index).split('\n').length;
+      throw new Error(`${path}:${line} holds ${name}`);
+    }
+  }
+  lines.forEach((line, index) => {
+    if (line === null) return;
+    const where = `${path}:${index + 1}`;
+    if (/^\s*import\b/.test(line) && (isSnippet || !SNIPPET_IMPORT.test(line))) {
+      throw new Error(
+        `${where} holds an import ${isSnippet ? 'outside a code fence' : 'that is not a snippet import'}`
+      );
+    }
+  });
+};
+
 /**
  * Validates a manifest and its files and returns them as trusted values.
  * `readFile` returns the bytes the artifact holds for a path (it reads the
@@ -277,6 +374,7 @@ export const checkArtifact = ({ manifest, readFile }) => {
       throw new Error(`${path} is not valid UTF-8`);
     }
     if (buffer.includes(0)) throw new Error(`${path} contains a NUL byte`);
+    checkContent({ path, text: buffer.toString('utf8') });
     files.set(path, buffer);
   }
   // Every page the navigation names must exist in the set, or the docs site

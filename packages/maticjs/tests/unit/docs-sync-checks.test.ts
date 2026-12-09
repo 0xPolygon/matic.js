@@ -30,7 +30,11 @@ interface TreeEntry {
   sha: string;
 }
 interface ChecksModule {
-  resolveTarget: (params: { tags: string[]; requested?: string }) => {
+  resolveTarget: (params: {
+    tags: string[];
+    requested?: string;
+    isReleased: (tag: string) => boolean;
+  }) => {
     version: string;
     tag: string;
   };
@@ -41,6 +45,7 @@ interface ChecksModule {
   replaceGroupPages: (params: { docsText: string; nav: NavItem[] }) => string;
   blobSha: (params: { buffer: Buffer }) => string;
   diffFileSets: (params: { existing: Map<string, string>; next: Map<string, Buffer> }) => Diff;
+  checkContent: (params: { path: string; text: string }) => void;
   checkArtifact: (params: { manifest: unknown; readFile: (path: string) => Buffer }) => {
     files: Map<string, Buffer>;
   };
@@ -69,6 +74,7 @@ const scripts = new URL('../../../../.github/scripts/docs-sync/', import.meta.ur
 const {
   blobSha,
   checkArtifact,
+  checkContent,
   compareVersions,
   diffFileSets,
   extractNav,
@@ -83,6 +89,8 @@ const { renderBody, renderTitle }: RenderModule = await import(new URL('render.m
 const PREFIX = '@polygonlabs/maticjs@';
 const COMMIT = 'a'.repeat(40);
 
+const released = () => true;
+
 describe('resolveTarget', () => {
   const tags = [
     `${PREFIX}4.0.0-pre.2`,
@@ -95,32 +103,78 @@ describe('resolveTarget', () => {
   ];
 
   it('takes the highest stable version, comparing numbers and not text', () => {
-    expect(resolveTarget({ tags })).deep.equal({
+    expect(resolveTarget({ tags, isReleased: released })).deep.equal({
       version: '4.10.0',
       tag: `${PREFIX}4.10.0`
     });
   });
 
   it('ignores prereleases and other packages even when they are higher', () => {
-    expect(resolveTarget({ tags: [`${PREFIX}1.0.0`, `${PREFIX}2.0.0-rc.1`, '@x/y@3.0.0'] }))
+    expect(
+      resolveTarget({
+        tags: [`${PREFIX}1.0.0`, `${PREFIX}2.0.0-rc.1`, '@x/y@3.0.0'],
+        isReleased: released
+      })
+    )
       .property('version')
       .equal('1.0.0');
   });
 
   it('takes an exact requested version, whether or not it is the highest', () => {
-    expect(resolveTarget({ tags, requested: ' 4.9.3 ' }).tag).equal(`${PREFIX}4.9.3`);
+    expect(resolveTarget({ tags, requested: ' 4.9.3 ', isReleased: released }).tag).equal(
+      `${PREFIX}4.9.3`
+    );
   });
 
   it('refuses a requested version that has no tag, is a prerelease, or is not a version', () => {
-    expect(() => resolveTarget({ tags, requested: '4.9.4' })).throw('no tag');
-    expect(() => resolveTarget({ tags, requested: '4.0.0-pre.2' })).throw('exact stable');
-    expect(() => resolveTarget({ tags, requested: 'latest' })).throw('exact stable');
-    expect(() => resolveTarget({ tags, requested: '04.0.0' })).throw('exact stable');
+    expect(() => resolveTarget({ tags, requested: '4.9.4', isReleased: released })).throw('no tag');
+    expect(() => resolveTarget({ tags, requested: '4.0.0-pre.2', isReleased: released })).throw(
+      'exact stable'
+    );
+    expect(() => resolveTarget({ tags, requested: 'latest', isReleased: released })).throw(
+      'exact stable'
+    );
+    expect(() => resolveTarget({ tags, requested: '04.0.0', isReleased: released })).throw(
+      'exact stable'
+    );
   });
 
   it('fails when no stable tag exists', () => {
-    expect(() => resolveTarget({ tags: [`${PREFIX}1.0.0-pre.1`] })).throw('no stable tag');
-    expect(() => resolveTarget({ tags: [] })).throw('no stable tag');
+    expect(() => resolveTarget({ tags: [`${PREFIX}1.0.0-pre.1`], isReleased: released })).throw(
+      'no stable tag'
+    );
+    expect(() => resolveTarget({ tags: [], isReleased: released })).throw('no stable tag');
+  });
+
+  describe('with the default branch', () => {
+    const stray = `${PREFIX}99.0.0`;
+    const onBranch = (tag: string) => tag !== stray;
+    const withStray = [...tags, stray];
+
+    it('skips the highest tag when its commit is not on the default branch', () => {
+      expect(resolveTarget({ tags: withStray, isReleased: onBranch }).version).equal('4.10.0');
+      expect(resolveTarget({ tags: withStray, isReleased: () => true }).version).equal('99.0.0');
+    });
+
+    it('takes the highest tag that is on the default branch, however far down', () => {
+      const only = (tag: string) => tag === `${PREFIX}4.0.0`;
+      expect(resolveTarget({ tags: withStray, isReleased: only }).version).equal('4.0.0');
+    });
+
+    it('refuses an explicit version whose commit is not on the default branch', () => {
+      expect(() =>
+        resolveTarget({ tags: withStray, requested: '99.0.0', isReleased: onBranch })
+      ).throw('not on the default branch');
+      expect(
+        resolveTarget({ tags: withStray, requested: '4.9.3', isReleased: onBranch }).version
+      ).equal('4.9.3');
+    });
+
+    it('fails when no stable tag is on the default branch', () => {
+      expect(() => resolveTarget({ tags: withStray, isReleased: () => false })).throw(
+        'no stable tag'
+      );
+    });
   });
 
   it('orders versions by major, then minor, then patch', () => {
@@ -402,6 +456,105 @@ describe('diffFileSets', () => {
   });
 });
 
+describe('checkContent', () => {
+  const page = 'tools/matic-js/reference/A.mdx';
+  const snippet = 'snippets/matic-js/examples/x.mdx';
+  const refused = [
+    ['a script tag', '<script>alert(1)</script>'],
+    ['a script tag in any case', 'text <SCRIPT src="x"></SCRIPT>'],
+    ['an iframe', '<iframe src="https://example.com"></iframe>'],
+    ['an object tag', '<object data="x"></object>'],
+    ['an embed tag', '<embed src="x" />'],
+    ['export const', 'export const Box = () => <div>x</div>;'],
+    ['export default', 'export default function Page() {}'],
+    ['a javascript: link', '[click](javascript:alert(1))'],
+    ['a data: link', '[click](data:text/html;base64,AAAA)'],
+    ['a javascript: href', '<a href="javascript:alert(1)">x</a>'],
+    ['a data: src', "<img src='data:image/svg+xml,x' />"],
+    ['a javascript: reference link', '[x]: javascript:alert(1)'],
+    ['an event handler', '<img src="/a.png" onerror="alert(1)" />'],
+    ['an event handler on a later line', '<div\n  className="x"\n  onClick={() => run()}\n>'],
+    ['a dynamic import', 'Text {import("https://evil.example/x.js")}']
+  ] as const;
+
+  it.each(refused)('refuses %s outside a code fence', (_name, text) => {
+    expect(() => checkContent({ path: page, text: `# Title\n\n${text}\n` })).throw(
+      `${page}:3 holds`
+    );
+  });
+
+  it.each(refused)('allows %s inside a code fence and inside inline code', (_name, text) => {
+    expect(() =>
+      checkContent({ path: page, text: `# T\n\n\`\`\`html\n${text}\n\`\`\`\n` })
+    ).not.throw();
+    expect(() => checkContent({ path: page, text: `# T\n\n~~~\n${text}\n~~~\n` })).not.throw();
+    if (!text.includes('\n') && !text.includes('`')) {
+      expect(() =>
+        checkContent({ path: page, text: `Write \`${text}\` to see it.\n` })
+      ).not.throw();
+    }
+  });
+
+  it('closes a fence only with the same character at least as long as its opener', () => {
+    const inside = '````md\n```\n<script>\n```\n````\n';
+    expect(() => checkContent({ path: page, text: inside })).not.throw();
+    expect(() => checkContent({ path: page, text: `${inside}<script>\n` })).throw(`${page}:6`);
+    expect(() =>
+      checkContent({ path: page, text: '~~~\n```\n<script>\n```\n~~~\n<script>\n' })
+    ).throw(`${page}:6`);
+  });
+
+  it('names the path and the line, never the text of the line', () => {
+    let failure = '';
+    try {
+      checkContent({ path: page, text: 'ok\n<script>secret-token</script>\n' });
+    } catch (err) {
+      failure = (err as Error).message;
+    }
+    expect(failure).include(`${page}:2`);
+    expect(failure).not.include('secret-token');
+  });
+
+  it('allows a page to import a snippet of this package, and nothing else', () => {
+    for (const line of [
+      "import ClientViem from '/snippets/matic-js/examples/client-viem.mdx';",
+      'import Erc20 from "/snippets/matic-js/examples/erc20-deposit.mdx"'
+    ]) {
+      expect(() => checkContent({ path: page, text: `${line}\n\n# T\n` }), line).not.throw();
+    }
+    for (const line of [
+      "import { x } from '/snippets/matic-js/examples/a.mdx';",
+      "import X from '/snippets/other/a.mdx';",
+      "import X from '/snippets/matic-js/../other/a.mdx';",
+      "import X from 'https://evil.example/x.js';",
+      "import X from './local.mdx';",
+      "import X from '/snippets/matic-js/examples/a.mdx'; import Y from 'viem';",
+      "  import X from 'viem';"
+    ]) {
+      expect(() => checkContent({ path: page, text: `${line}\n` }), line).throw(
+        'not a snippet import'
+      );
+    }
+  });
+
+  it('allows an import in a page or snippet inside a code fence', () => {
+    const fenced = "```ts\nimport { POSClient } from '@polygonlabs/maticjs';\n```\n";
+    expect(() => checkContent({ path: page, text: fenced })).not.throw();
+    expect(() => checkContent({ path: snippet, text: fenced })).not.throw();
+  });
+
+  it('allows a snippet no import outside a code fence, not even of another snippet', () => {
+    for (const line of [
+      "import X from 'viem';",
+      "import X from '/snippets/matic-js/examples/a.mdx';"
+    ]) {
+      expect(() => checkContent({ path: snippet, text: `${line}\n` }), line).throw(
+        'outside a code fence'
+      );
+    }
+  });
+});
+
 describe('checkArtifact', () => {
   const page = 'tools/matic-js/reference-overview.mdx';
   const snippet = 'snippets/matic-js/examples/client-viem.mdx';
@@ -453,6 +606,12 @@ describe('checkArtifact', () => {
       'not valid UTF-8'
     );
     expect(() => check(undefined, fileWith(Buffer.from('a\0b')))).throw('NUL');
+  });
+
+  it('refuses a file whose content is on the deny-list', () => {
+    const dirty = (path: string) =>
+      path === snippet ? Buffer.from('# x\n\n<script>x</script>\n') : readFile(path);
+    expect(() => check(undefined, dirty)).throw(`${snippet}:3 holds a script`);
   });
 
   it('refuses a set whose total size is over the limit', () => {

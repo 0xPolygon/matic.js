@@ -32,13 +32,15 @@ copied.
 - A daily run, a backstop for a tag run that failed. A day with nothing new ends green.
 - `workflow_dispatch`, with an optional exact `target_version` and a `dry_run` flag.
 
-With no `target_version` the target is the highest **stable** `@polygonlabs/maticjs@X.Y.Z` tag. Prereleases are
-ignored, and the order tags were pushed in does not matter, so a late patch of an older line cannot move the
-docs backwards. An explicit `target_version` must be an exact stable version that has a tag; it may be older
-than the highest, because it is a person's decision.
+With no `target_version` the target is the highest **stable** `@polygonlabs/maticjs@X.Y.Z` tag **whose commit is
+on `origin/master`** (`git merge-base --is-ancestor`). Prereleases are ignored, and the order tags were pushed
+in does not matter, so a late patch of an older line cannot move the docs backwards. A stray tag on an
+unmerged commit (`@polygonlabs/maticjs@99.0.0`, say) is skipped, and an explicit `target_version` whose tag is
+not on `origin/master` fails the run. An explicit `target_version` must be an exact stable version that has
+a tag; it may be older than the highest, because it is a person's decision.
 
-A dry run uses the branch `docs/matic-js-sync-dryrun` and a `[dry run]` title. Close its pull request and
-delete the branch afterwards; the script never does.
+A dry run uses the branch `docs/matic-js-sync-dryrun` and a `[dry run]` title, and it requests no review. Close
+its pull request and delete the branch afterwards; the script never does.
 
 ## What runs where
 
@@ -48,12 +50,13 @@ holds the token.
 - `prepare` has `contents: read` and no secret. It runs `prepare.mjs`, which resolves the target, reads the
   files **from the tag's git objects** (not the working tree), refuses a symlink, a submodule or any file
   below the two folders that is not `.mdx`, computes the navigation from the tag's `docs.json`, runs the same
-  checks as `open-pr`, and writes an artifact: `manifest.json` (version, tag, the tag's commit, the
+  checks as `open-pr` (see "Trust boundary"), and writes an artifact: `manifest.json` (version, tag, the tag's commit, the
   navigation, the file list) and the files. It runs none of the files' code and makes no network call.
 - `open-pr` names the `docs-sync` environment, so the App secrets reach it and no other job. It checks out the
-  run's own commit, so the scripts that validate the artifact are the reviewed ones, downloads the artifact,
-  validates it, and only then mints the App token (for `0xPolygon/new-polygon-docs` only, `contents: write`
-  and `pull-requests: write`) and calls the API. It installs nothing.
+  run's own commit, so the scripts that validate the artifact are the reviewed ones, downloads the artifact
+  and validates it in a step of its own (`validate.cjs`), and only then mints the App token (for
+  `0xPolygon/new-polygon-docs` only, `contents: write` and `pull-requests: write`). `open-pr.cjs` validates
+  once more before its first write, so the bytes it commits are the bytes it checked. It installs nothing.
 
 If either secret is missing, `open-pr` fails with a message naming `DOCS_SYNC_BOT_APP_ID` and
 `DOCS_SYNC_BOT_APP_PRIVATE_KEY`.
@@ -77,12 +80,23 @@ of the docs repository.
 - The docs repository's `docs.json` must survive a parse and stringify (2-space JSON, final newline)
   unchanged before it is rewritten, and must hold exactly one group named `Matic.js`; otherwise the run fails
   and a person decides.
+- Page content outside fenced code blocks and inline code is read against a narrow deny-list: `<script`,
+  `<iframe`, `<object` and `<embed` tags; `export const` and `export default` definitions; `javascript:`,
+  `vbscript:` and `data:` URLs in links, `href` and `src`; `on<event>=` attributes in tags; `import(`. An
+  `import` line is allowed only in a page, and only as `import Name from '/snippets/matic-js/....mdx'`;
+  in a snippet there is no import outside a code fence. The message names the path and line, never the
+  line's text. This is a list of what the generator never writes, not a sanitiser; the review is the control
+  for everything else.
 - The title and body are rendered by `render.mjs` from the validated version, commit and counts. Nothing from
   the artifact is copied into them.
 
-What is **not** checked is the MDX itself: a compromised `prepare` job could still put arbitrary MDX into the
-two folders. The control is the draft pull request in the docs repository, which merges only through its
-normal review.
+The deny-list does not make the MDX safe: a compromised `prepare` job could still put MDX the list does not name
+into the two folders. The control is the draft pull request in the docs repository, which merges only through
+its normal review.
+
+`prepare` treats the tag as the root of trust, and a tag can be pushed on any commit by anyone who may push
+tags. It therefore refuses a tag whose commit is not on `origin/master`, and the settings under "Required
+settings before the first run" restrict who may create the tags at all.
 
 ## How the commit is made
 
@@ -99,25 +113,48 @@ branch the script deletes.
 | No branch                                                | Build the commit, create `docs/matic-js-sync` at it, open a draft pull request, request review from `product-applications`.                                                |
 | Bot-only, one commit on the current `main`, same content | Nothing.                                                                                                                                                                   |
 | Bot-only, anything differs (newer release, `main` moved) | Build a new commit on the current `main`, move the branch to it (the move fails and leaves the branch as it was if it was pushed to meanwhile), update the title and body. |
-| Not bot-only (a person pushed to it)                     | Nothing, with a warning naming it.                                                                                                                                         |
-| Pull request closed without merging                      | Nothing, with a warning. Delete the branch to resume syncing.                                                                                                              |
+| Not bot-only (a person pushed to it)                     | Nothing; the run **fails** and says that a person must merge or discard the commits, or delete the branch.                                                                 |
+| Pull request of this branch closed or merged             | Nothing; the run **fails** and says that a person must delete the branch.                                                                                                  |
+| Bot-only, no pull request (a run died after the branch)  | Finish the job: update the branch if it differs, open the pull request.                                                                                                    |
 
-"Bot-only" means the branch is at most one commit ahead of `main` and every commit is authored by the App. The
-script never merges, approves, marks ready or comments. A failed review request (a missing team, a missing
-permission) is a warning and does not undo the pull request.
+"Bot-only" means the branch is at most one commit ahead of `main` and every commit is authored by the App. A
+pull request counts as the branch's own only when its head commit is the branch's current head: the list of
+pull requests for a branch name also returns every earlier, merged one, and those must not decide what happens
+to a branch that has since been recreated. Every case that leaves the branch alone fails the run, so a day on
+which the docs stopped syncing is never green. The script never merges, approves, marks ready or comments. A
+failed review request (a missing team, a missing permission) is a warning and does not undo the pull request;
+a dry run requests none.
 
-## One-time setup (a person with admin rights does this)
+## Required settings before the first run
 
-1. **GitHub App.** Create or reuse a GitHub App owned by the organisation and install it on **both**
-   `0xPolygon/matic.js` and `0xPolygon/new-polygon-docs`. Repository permissions: **Contents** read and write,
-   **Pull requests** read and write. Add organisation permission **Members** read if the review request to the
-   `product-applications` team logs a warning.
-2. **Environment.** In `0xPolygon/matic.js`, create the environment `docs-sync` and limit its deployment
-   branches and tags to `master` and the release tags `@polygonlabs/maticjs@*`. The job names the environment,
-   so a run from any other ref cannot reach the secrets.
-3. **Secrets.** In that environment set `DOCS_SYNC_BOT_APP_ID` (the App's id) and
-   `DOCS_SYNC_BOT_APP_PRIVATE_KEY` (a generated private key, PEM).
-4. **Prove it.** Dispatch the workflow from `master` with `dry_run` enabled. A `[dry run]` draft pull request
+An organisation admin makes these settings. This pull request does not, and the workflow is only as safe as
+they are.
+
+- **Tag ruleset** on `refs/tags/@polygonlabs/maticjs@*` in `0xPolygon/matic.js` that restricts creation,
+  update and deletion, with only the changeset release App allowed to bypass. Without it anyone who can push
+  tags can start a run on a commit of their choice; the `origin/master` check in `prepare` is the second line
+  of defence, not the first.
+- **The `docs-sync` environment**, created **before this pull request merges**, with deployment refs limited
+  to the branch `master` and the tags `@polygonlabs/maticjs@*` only, and administrator bypass off. A job that
+  names an environment that does not exist creates it with no protection, so create it first.
+- **Both secrets only in that environment**, `DOCS_SYNC_BOT_APP_ID` and `DOCS_SYNC_BOT_APP_PRIVATE_KEY`: not
+  repository secrets, not organisation secrets.
+- **A rule on `0xPolygon/new-polygon-docs` `main`** requiring a pull request, which the App is not allowed to
+  bypass, ideally. The App then can open a draft pull request and nothing more, and a person's review is the
+  only way a sync reaches production.
+
+## One-time setup
+
+1. **GitHub App.** Create a **dedicated** GitHub App for this workflow, owned by the organisation, and install
+   it on `0xPolygon/new-polygon-docs` **only**. Repository permissions: **Contents** read and write and **Pull
+   requests** read and write, and nothing else. It is not installed on `0xPolygon/matic.js`: `prepare` reads
+   this repository with the workflow's own read-only token, and the token step requests the one repository
+   `new-polygon-docs`. Add organisation permission **Members** read only if the review request to the
+   `product-applications` team logs a warning (and add `permission-members: read` to the token step).
+2. **Environment and secrets.** As under "Required settings before the first run": create `docs-sync`, then set
+   the two secrets in it. The App's id is `DOCS_SYNC_BOT_APP_ID`; a generated private key, PEM, is
+   `DOCS_SYNC_BOT_APP_PRIVATE_KEY`.
+3. **Prove it.** Dispatch the workflow from `master` with `dry_run` enabled. A `[dry run]` draft pull request
    appears in the docs repository from `docs/matic-js-sync-dryrun`. Close it and delete the branch.
 
 ## Running prepare locally
@@ -126,6 +163,6 @@ permission) is a warning and does not undo the pull request.
 node .github/scripts/docs-sync/prepare.mjs --out "$(mktemp -d)"
 ```
 
-In a clone that has the tags. It reads git objects only and changes nothing in the working tree; `--target
+In a clone that has the tags and `origin/master` (`--base-ref REF` names another ref). It reads git objects only and changes nothing in the working tree; `--target
 X.Y.Z` pins a version and `--help` lists the options. The unit tests are in
 `packages/maticjs/tests/unit/docs-sync-*.test.ts`.

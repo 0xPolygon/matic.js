@@ -17,56 +17,22 @@
  *
  * It never merges, approves, marks ready or comments, and the only branch it
  * deletes is the temporary one it made to build a commit (see buildCommit). A
- * branch a person has touched, or a pull request a person closed, is left
- * alone: those are human decisions.
+ * branch a person has touched, or one whose pull request was closed, is left
+ * alone, and the run FAILS saying what a person must do: those are human
+ * decisions, and a run that ended green would hide that the docs are no
+ * longer syncing.
  *
  * Environment: DOCS_SYNC_OUT (directory from prepare.mjs) and
  * DOCS_SYNC_APP_SLUG (the App's slug, to recognise its own commits).
  */
 const { randomBytes } = require('node:crypto');
-const {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readFileSync,
-  realpathSync
-} = require('node:fs');
-const { join, sep } = require('node:path');
+const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
+
+const { readArtifact } = require('./artifact.cjs');
 
 const DOCS_REPO = { owner: '0xPolygon', repo: 'new-polygon-docs' };
 const DEFAULT_BRANCH = 'main';
-
-// A symlink in the artifact would make a read follow it to a file on the
-// runner, so only regular files are read. The check and the read use one
-// open file descriptor, and O_NOFOLLOW makes the open itself refuse a
-// symlink; O_NONBLOCK keeps the open of a FIFO from waiting for a writer.
-const readRegular = (path) => {
-  let fd;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (err) {
-    if (err.code === 'ELOOP') throw new Error(`${path} is not a regular file`);
-    throw err;
-  }
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a regular file`);
-    return readFileSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-};
-
-// O_NOFOLLOW covers only the last path component, so a directory inside the
-// artifact that is a symlink is caught by resolving the path and requiring it
-// to stay below the artifact's `files` folder.
-const readArtifactFile = ({ out, path }) => {
-  const root = realpathSync(join(out, 'files'));
-  const real = realpathSync(join(out, 'files', path));
-  if (!real.startsWith(root + sep)) throw new Error(`${path} resolves outside the artifact`);
-  return readRegular(real);
-};
 
 module.exports = async ({ github, context, core }) => {
   const out = process.env.DOCS_SYNC_OUT;
@@ -82,7 +48,6 @@ module.exports = async ({ github, context, core }) => {
     DRY_RUN_BRANCH,
     FOLDERS,
     REVIEW_TEAM,
-    checkArtifact,
     diffFileSets,
     listFolder,
     replaceGroupPages
@@ -95,8 +60,7 @@ module.exports = async ({ github, context, core }) => {
   // before the first createRef or commit.
   let artifact;
   try {
-    const manifest = JSON.parse(readRegular(join(out, 'manifest.json')).toString('utf8'));
-    artifact = checkArtifact({ manifest, readFile: (path) => readArtifactFile({ out, path }) });
+    artifact = await readArtifact({ out });
   } catch (err) {
     core.setFailed(`Docs sync wrote nothing: ${err.message}`);
     return;
@@ -195,11 +159,6 @@ module.exports = async ({ github, context, core }) => {
     });
   }
 
-  const note = async (message) => {
-    core.warning(message);
-    await core.summary.addRaw(`${message}\n`, true).write();
-  };
-
   // Returns a signed commit with the current main as its parent that no bot
   // branch points at yet. createCommitOnBranch can only write to a branch, so
   // the commit is built on a temporary one that has no pull request, and the
@@ -252,6 +211,8 @@ module.exports = async ({ github, context, core }) => {
       draft: true
     });
     core.info(`Opened draft pull request #${data.number}`);
+    // A dry run is a rehearsal on a scratch branch: it must not page the team.
+    if (dryRun) return;
     try {
       await github.rest.pulls.requestReviewers({
         owner,
@@ -286,7 +247,12 @@ module.exports = async ({ github, context, core }) => {
     head: `${owner}:${branch}`,
     state: 'all'
   });
-  const open = prs.find((pr) => pr.state === 'open');
+  // `state: all` also returns the closed and merged pull requests of every
+  // earlier use of this branch name. Only a pull request whose head is the
+  // branch's current head is this branch's pull request; an older one belongs
+  // to a commit that no longer exists on the branch.
+  const mine = prs.filter((pr) => pr.head.sha === head.object.sha);
+  const open = mine.find((pr) => pr.state === 'open');
 
   const { data: compare } = await github.rest.repos.compareCommitsWithBasehead({
     owner,
@@ -297,17 +263,18 @@ module.exports = async ({ github, context, core }) => {
     compare.ahead_by <= 1 && compare.commits.every((c) => c.author?.login === botLogin);
   if (!botOnly) {
     const where = open ? `pull request #${open.number}` : `branch ${branch}`;
-    await note(
-      `Docs sync left ${where} untouched: it has commits that are not the bot's. Resolve it by hand.`
+    core.setFailed(
+      `Docs sync left ${where} untouched: ${branch} has commits that are not the bot's. A person must merge or discard them, or delete the branch ${branch}, then start a new run.`
     );
     return;
   }
   // A branch that was pushed and never got a pull request (the run died
   // between the two calls) is ours to finish; one whose pull request was
   // closed is not.
-  if (!open && prs.length > 0) {
-    await note(
-      `Docs sync left branch ${branch} untouched: its pull request #${prs[0].number} is closed. Delete the branch to resume syncing.`
+  const closed = mine.find((pr) => pr.state !== 'open');
+  if (!open && closed) {
+    core.setFailed(
+      `Docs sync left branch ${branch} untouched: its pull request #${closed.number} is closed. A person must delete the branch ${branch}, then start a new run.`
     );
     return;
   }

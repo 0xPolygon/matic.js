@@ -66,7 +66,8 @@ jobs:
   # This job holds the App token, so it installs nothing and runs nothing the
   # artifact or `prepare` chose: it checks out this run's own commit, so the
   # scripts that validate the artifact are the ones that were reviewed,
-  # validates the artifact, and only then calls the docs repository's API. It
+  # validates the artifact before the token is minted, and validates it again
+  # before its first write to the docs repository's API. It
   # names the `docs-sync` environment because environment secrets reach only
   # a job that names one, and that environment deploys from master and the
   # release tags only. What it opens is a draft pull request that merges only
@@ -96,6 +97,13 @@ jobs:
         with:
           name: docs-sync-out
           path: ${{ runner.temp }}/docs-sync-out
+
+      # Before the token exists: a refused artifact never meets it. open-pr.cjs
+      # validates again, so the bytes it commits are the bytes it checked.
+      - name: Validate the artifact
+        env:
+          DOCS_SYNC_OUT: ${{ runner.temp }}/docs-sync-out
+        run: node .github/scripts/docs-sync/validate.cjs "$DOCS_SYNC_OUT"
 
       - id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
