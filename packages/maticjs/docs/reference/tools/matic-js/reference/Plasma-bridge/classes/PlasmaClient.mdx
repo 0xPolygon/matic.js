@@ -175,8 +175,8 @@ the MATIC token, even though it pays out POL.
 When no token has a queued exit it rejects with an [ExitError](/tools/matic-js/errors#operation-errors) whose cause
 is [ExitQueueEmptyError](/tools/matic-js/errors/ExitQueueEmptyError), and sends nothing; someone else may already have processed yours, so read
 `getWithdrawStatus` before retrying. Without `options.gasLimit` the gas
-limit is the node's estimate plus 350,000 gas per queued exit, and never
-more than 16,000,000. A
+limit is 1,100,000 plus 350,000 for each queued exit after the first, and
+never more than 16,000,000. A
 `gasLimit` too low to start the contract's exit loop is refused with an
 [ExitError](/tools/matic-js/errors#operation-errors) whose cause is [ExitGasLimitTooLowError](/tools/matic-js/errors/ExitGasLimitTooLowError); a higher one is
 used exactly as given and can still process nothing if it is too small.
@@ -281,13 +281,13 @@ Returns the gas limit to set on a processExits transaction that you send yoursel
 getProcessExitsGasLimit(params: ProcessExitsParams, options?: TxOptions): Promise<bigint>
 ```
 
-It is the limit [processExits](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#processexits) uses when you pass no `gasLimit`: the
-node's estimate plus 350,000 gas for every queued exit of the tokens, and
-never more than 16,000,000. Use it with [prepareProcessExits](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#prepareprocessexits).
+It is the limit [processExits](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#processexits) uses when you pass no `gasLimit`:
+1,100,000 plus 350,000 for each queued exit of the tokens after the
+first, and never more than 16,000,000. Use it with [prepareProcessExits](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#prepareprocessexits).
 
 **The sender MUST set at least this value.** The contract pays out exits
 one after another and stops, without reverting, once the gas left falls
-to a threshold the contract sets (300,000 gas in the contract's source). A wallet's own estimate is the gas the run used,
+to a threshold the contract sets (800,000 gas after the Glamsterdam upgrade). A wallet's own estimate is the gas the run used,
 not the gas left the loop needs when it starts, so a transaction sized by
 that estimate alone succeeds and processes nothing.
 

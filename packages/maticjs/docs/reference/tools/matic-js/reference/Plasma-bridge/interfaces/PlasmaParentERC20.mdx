@@ -395,14 +395,14 @@ getCompleteWithdrawGasLimit(options?: TxOptions): Promise<bigint>
 ```
 
 It is the limit [completeWithdraw](/tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaParentERC20#completewithdraw) uses when you pass no `gasLimit`:
-the node's estimate plus 350,000 gas for every exit in this token's
-queue, and never more than 16,000,000. Use it as the gas limit of a
+1,100,000 plus 350,000 for each exit in this token's queue after the
+first, and never more than 16,000,000. Use it as the gas limit of a
 transaction you send from [prepareCompleteWithdraw](/tools/matic-js/reference/Plasma-bridge/interfaces/PlasmaParentERC20#preparecompletewithdraw). A POL handle
 reads the MATIC queue, as `completeWithdraw` does.
 
 **The sender MUST set at least this value.** The contract pays out exits
 one after another and stops, without reverting, once the gas left falls
-to a threshold the contract sets (300,000 gas in the contract's source). A wallet's own estimate is the gas the run used,
+to a threshold the contract sets (800,000 gas after the Glamsterdam upgrade). A wallet's own estimate is the gas the run used,
 not the gas left the loop needs when it starts, so a transaction sized by
 that estimate alone succeeds and processes nothing.
 
