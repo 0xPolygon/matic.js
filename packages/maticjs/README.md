@@ -569,12 +569,13 @@ never read.
 >   neither, and they reject with `ExitQueueEmptyError` when nothing is queued.
 > - **Your own `gasLimit`.** A limit you pass is used exactly as given, with one
 >   exception: a limit too low for the contract's loop to start (below the floor,
->   `PROCESS_EXIT_GAS_LIMIT`, 800,000, plus `PRE_LOOP_GAS_ALLOWANCE`, 30,000
->   gas for the call's own overhead) would succeed and process nothing, so the SDK
+>   `PROCESS_EXIT_GAS_LIMIT`, 800,000, plus `PRE_LOOP_GAS_ALLOWANCE`, 100,000
+>   gas for the call's own overhead, so 900,000) would succeed and process nothing, so the SDK
 >   refuses it with `ExitGasLimitTooLowError` before anything is sent.
->   `info.minimum` on that error is the floor. The floor only
->   rules out limits that can never work: a limit a little above it can still
->   complete without processing anything, more so when you name several tokens.
+>   `info.minimum` on that error is the floor. The floor sits a little above the
+>   smallest limit measured to pay one exit (about 847,500), so it can also refuse
+>   a limit just above that minimum, and a limit at or above it can still complete
+>   without processing anything when you name several tokens.
 >   Passing the raw `eth_estimateGas` value always does, because the estimate is
 >   the gas the run used, not the gas the loop needs left at its start. Leave
 >   `gasLimit` unset unless you must set it; the SDK's default is the safe value.

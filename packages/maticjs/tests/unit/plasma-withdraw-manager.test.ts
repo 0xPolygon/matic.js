@@ -286,7 +286,7 @@ describe('PlasmaWithdrawManager.getProcessExitsGasLimit', () => {
 });
 
 describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
-  it('rejects a limit one below PROCESS_EXIT_GAS_LIMIT + 30000 and sends nothing', async () => {
+  it('rejects a limit one below PROCESS_EXIT_GAS_LIMIT + 100000 and sends nothing', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     const err = await rejection(() =>
@@ -295,7 +295,7 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     expect(err).instanceOf(ExitError);
     const low = ExitGasLimitTooLowError.find(err);
     expect(low?.info.gasLimit).equals(FLOOR - 1n);
-    expect(low?.info.minimum).equals(830_000n);
+    expect(low?.info.minimum).equals(900_000n);
     expect(chain.writes).lengthOf(0);
     expect(chain.estimates).lengthOf(0);
   });
@@ -304,8 +304,8 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     await managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR });
-    expect(FLOOR).equals(830_000n);
-    expect(chain.writes[0]).property('gasLimit').equals(830_000n);
+    expect(FLOOR).equals(900_000n);
+    expect(chain.writes[0]).property('gasLimit').equals(900_000n);
     expect(chain.estimates).lengthOf(0);
   });
 
@@ -333,15 +333,18 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     expect(chain.writes[0]).property('gasLimit').equals(20_000_000n);
   });
 
-  it('rejects a 600000 limit, which starts no exit after the upgrade', async () => {
-    const chain = new ParentChain();
-    chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-    const err = await rejection(() =>
-      managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: 600_000n })
-    );
-    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(830_000n);
-    expect(chain.writes).lengthOf(0);
-  });
+  it.each([600_000n, 847_000n])(
+    'rejects a %s limit, which pays no exit after the upgrade',
+    async (gasLimit) => {
+      const chain = new ParentChain();
+      chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+      const err = await rejection(() =>
+        managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit })
+      );
+      expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(900_000n);
+      expect(chain.writes).lengthOf(0);
+    }
+  );
 
   it('reads no gas constant from the contract, with or without a limit', async () => {
     const chain = new ParentChain();

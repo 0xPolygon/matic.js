@@ -75,13 +75,15 @@ export const PROCESS_EXIT_GAS_LIMIT = 800_000n;
  * that spend, and the spend grows with each empty token named ahead of the
  * one holding the exit.
  *
- * The floor is `PROCESS_EXIT_GAS_LIMIT` plus 30,000 (830,000), below the
- * smallest limit that works, so the SDK never rejects a limit that can work.
- * It is a lower bound, not a sufficient limit: see
+ * The floor is `PROCESS_EXIT_GAS_LIMIT` plus 100,000 (900,000). With one
+ * token the first limit measured to pay an exit is about 847,500 (about
+ * 47,500 spent before the gate), so the floor sits a little above it: it can
+ * refuse a limit just above that minimum, but it does not let through one in
+ * the gap that pays nothing. It is a lower bound, not a sufficient limit: see
  * {@link PlasmaWithdrawManager.processExits}.
  * @hidden
  */
-export const PRE_LOOP_GAS_ALLOWANCE = 30_000n;
+export const PRE_LOOP_GAS_ALLOWANCE = 100_000n;
 
 const ZERO_ADDRESS = /^0x0{40}$/i;
 
@@ -154,15 +156,15 @@ export class PlasmaWithdrawManager {
    * per-transaction limit (see {@link MAX_PROCESS_EXITS_GAS_LIMIT}).
    *
    * **Gas floor.** A `gasLimit` you pass is used exactly as given, except
-   * that one below `PROCESS_EXIT_GAS_LIMIT + 30_000n` (830,000) throws
+   * that one below `PROCESS_EXIT_GAS_LIMIT + 100_000n` (900,000) throws
    * an `ExitError` caused by `ExitGasLimitTooLowError` before anything is sent. The contract's loop
    * runs only while `gasleft() > PROCESS_EXIT_GAS_LIMIT`, so a limit that
    * cannot get the loop started completes successfully and processes nothing.
    *
-   * The floor sits below the smallest working minimum so it never rejects a
-   * limit that can work. A limit between the floor and the real minimum is
-   * accepted and can still complete as a silent no-op, more so with several
-   * tokens, because each empty token named ahead of the queue holding the
+   * The floor sits a little above the measured minimum for one token (about
+   * 847,500), so a limit just above that minimum is refused too. With several
+   * tokens a limit at or above the floor can still complete as a silent
+   * no-op, because each empty token named ahead of the queue holding the
    * exit raises the minimum. The SDK's default limit is the safe value. A
    * caller who passes the raw `eth_estimateGas` value gets a no-op: the
    * estimate is the gas the run used, not the `gasleft()` the loop needs at
