@@ -1523,8 +1523,8 @@ Other changes:
   queue, paying every exit that is due, yours included. A successful receipt does
   not prove your exit was processed; check `getWithdrawStatus`. See the warning
   block in the [README](./README.md#before-you-rely-on-completewithdraw).
-- **The gas limit of `processExits` is sized by the SDK** (the node's estimate plus
-  an allowance per queued exit, capped under Ethereum's per-transaction gas cap),
+- **The gas limit of `processExits` is sized by the SDK** (a fixed 1,100,000 plus
+  an allowance per further queued exit, capped under Ethereum's per-transaction gas cap),
   and a `gasLimit` too low for the contract's loop to start is refused with
   `ExitGasLimitTooLowError` before anything is sent.
 - **`PlasmaClient.init` accepts `chainIds` and `rootChainDefaultBlock`**, as

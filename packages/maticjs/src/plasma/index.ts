@@ -18,6 +18,8 @@ export { PlasmaEventSignature } from './events.js';
 export {
   MAX_PROCESS_EXITS_GAS_LIMIT,
   PRE_LOOP_GAS_ALLOWANCE,
+  PROCESS_EXIT_GAS_LIMIT,
+  PROCESS_EXITS_BASE_GAS,
   PROCESS_EXITS_GAS_PER_EXIT
 } from './withdraw-manager.js';
 
