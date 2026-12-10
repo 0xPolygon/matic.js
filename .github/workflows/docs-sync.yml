@@ -31,9 +31,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # This job reads files from a git tag of this repository and runs none of
-  # them. It holds no secret and no token for the docs repository, only a
-  # read-only token and the Actions runtime token (artifact upload). Nothing
+  # This job reads files from this repository, at the release tag or, when
+  # source is master, at the tip of master, and runs none of them. It holds
+  # no secret and no token for the docs repository, only a read-only token
+  # and the Actions runtime token (artifact upload). Nothing
   # it produces is trusted: the next job validates the artifact's paths,
   # contents, sizes and navigation, and renders the pull request text itself,
   # all before its first write.
