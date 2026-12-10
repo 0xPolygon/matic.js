@@ -33,7 +33,7 @@ Run the example again only when the transaction of the earlier run is mined: a r
 
 <Withdraw />
 
-`completeWithdraw` pays out every exit of that token whose waiting period has ended, not only yours, so its gas cost grows with the queue: the SDK sets the gas limit to the node's estimate plus 350,000 gas for each queued exit, and never more than 16,000,000. See [`PlasmaWithdrawStatus`](/tools/matic-js/reference/Plasma-bridge/types/PlasmaWithdrawStatus) for every status. When a call fails, see [Errors](/tools/matic-js/errors).
+`completeWithdraw` pays out every exit of that token whose waiting period has ended, not only yours, so its gas cost grows with the queue: the SDK sets the gas limit to 1,100,000 plus 350,000 gas for each queued exit after the first, and never more than 16,000,000. See [`PlasmaWithdrawStatus`](/tools/matic-js/reference/Plasma-bridge/types/PlasmaWithdrawStatus) for every status. When a call fails, see [Errors](/tools/matic-js/errors).
 
 ## Read the waiting period
 

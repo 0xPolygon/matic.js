@@ -1,8 +1,3 @@
-import type { JsonRpcError, JsonRpcPayload, JsonRpcResult } from 'ethers';
-
-import { JsonRpcApiProvider, Network } from 'ethers';
-import { providers as v5providers } from 'ethers-v5';
-import { createPublicClient, custom, toFunctionSelector } from 'viem';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -15,22 +10,14 @@ import type {
   WriteRequest
 } from '../../src/adapter.ts';
 
-import { ethersV5Adapter } from '../../src/adapters/ethers-v5.ts';
-import { ethersV6Adapter } from '../../src/adapters/ethers-v6.ts';
-import { viemAdapter } from '../../src/adapters/viem.ts';
-import {
-  ExitError,
-  ExitGasLimitTooLowError,
-  ExitQueueEmptyError,
-  isMaticjsError
-} from '../../src/errors.ts';
+import { ExitError, ExitGasLimitTooLowError, ExitQueueEmptyError } from '../../src/errors.ts';
 import { noopLogger } from '../../src/logger.ts';
 import {
   MAX_PROCESS_EXITS_GAS_LIMIT,
   PlasmaWithdrawManager,
-  PRE_LOOP_GAS_ALLOWANCE
+  PRE_LOOP_GAS_ALLOWANCE,
+  PROCESS_EXIT_GAS_LIMIT
 } from '../../src/plasma/withdraw-manager.ts';
-import { recordingAdapter } from './library-errors.ts';
 
 const MANAGER: Hex = '0x32Ac76FdbF38b50D584DD943daCDA4b07FdcBFC7';
 const TOKEN_A: Hex = '0x8E1700577B7aE261753c67e1B93Fe60Dd3e205fa';
@@ -40,8 +27,7 @@ const QUEUE_B: Hex = '0xbCDC7A2F051dF9EBbFEFd1Dd5F57EE9616555Ac8';
 const ZERO: Hex = '0x0000000000000000000000000000000000000000';
 const PARENT_CHAIN_ID = 11155111;
 const ESTIMATE = 159_335n;
-const ON_FINALIZE = 300_000n;
-const FLOOR = ON_FINALIZE + PRE_LOOP_GAS_ALLOWANCE;
+const FLOOR = PROCESS_EXIT_GAS_LIMIT + PRE_LOOP_GAS_ALLOWANCE;
 
 const hex32 = (n: bigint): Hex => `0x${n.toString(16).padStart(64, '0')}`;
 const txHash = (n: bigint): Hex => hex32(n);
@@ -63,7 +49,6 @@ class ParentChain implements Adapter {
   readonly estimates: WriteRequest[] = [];
   readonly queueByToken = new Map<string, Hex>();
   readonly sizeByQueue = new Map<string, bigint>();
-  onFinalize: bigint | Error = ON_FINALIZE;
   estimate: bigint | Error = ESTIMATE;
 
   getChainId(): Promise<number> {
@@ -78,10 +63,6 @@ class ParentChain implements Adapter {
         return Promise.resolve(this.queueByToken.get(String(first).toLowerCase()) ?? ZERO);
       case 'currentSize':
         return Promise.resolve(this.sizeByQueue.get(req.address.toLowerCase()) ?? 0n);
-      case 'ON_FINALIZE_GAS_LIMIT':
-        return this.onFinalize instanceof Error
-          ? Promise.reject(this.onFinalize)
-          : Promise.resolve(this.onFinalize);
       default:
         return Promise.reject(new Error(`unscripted read ${req.functionName}`));
     }
@@ -173,13 +154,22 @@ describe('PlasmaWithdrawManager.processExits with nothing queued', () => {
 });
 
 describe('PlasmaWithdrawManager.processExits default gas', () => {
-  it.each([1n, 3n])('is estimate + n * 350000 for n = %s', async (n) => {
+  it.each([1n, 3n])('is 1100000 + (n - 1) * 350000 for n = %s', async (n) => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: n });
     await managerOn(chain).processExits({ tokens: [TOKEN_A] });
     expect(chain.writes[0])
       .property('gasLimit')
-      .equals(ESTIMATE + n * 350_000n);
+      .equals(1_100_000n + (n - 1n) * 350_000n);
+  });
+
+  it("does not take the node's estimate: it is the cheap run that pays nothing", async () => {
+    const chain = new ParentChain();
+    chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+    chain.estimate = 52_000n;
+    await managerOn(chain).processExits({ tokens: [TOKEN_A] });
+    expect(chain.estimates).lengthOf(1);
+    expect(chain.writes[0]).property('gasLimit').equals(1_100_000n);
   });
 
   it('counts the queued exits of every token named', async () => {
@@ -189,7 +179,7 @@ describe('PlasmaWithdrawManager.processExits default gas', () => {
     await managerOn(chain).processExits({ tokens: [TOKEN_A, TOKEN_B] });
     expect(chain.writes[0])
       .property('gasLimit')
-      .equals(ESTIMATE + 5n * 350_000n);
+      .equals(1_100_000n + 4n * 350_000n);
   });
 
   it('is capped below the per-transaction gas limit at a large queue', async () => {
@@ -222,8 +212,8 @@ describe('PlasmaWithdrawManager.processExits default gas', () => {
 
 describe('PlasmaWithdrawManager.getProcessExitsGasLimit', () => {
   it.each([
-    [1n, ESTIMATE + 350_000n],
-    [3n, ESTIMATE + 3n * 350_000n],
+    [1n, 1_100_000n],
+    [3n, 1_800_000n],
     [500n, MAX_PROCESS_EXITS_GAS_LIMIT]
   ])('equals the limit the write sends for %s queued exits (%s)', async (size, expected) => {
     const chain = new ParentChain();
@@ -243,7 +233,7 @@ describe('PlasmaWithdrawManager.getProcessExitsGasLimit', () => {
     chain.queue({ token: TOKEN_B, queue: QUEUE_B, size: 3n });
     const manager = managerOn(chain);
     const limit = await manager.getProcessExitsGasLimit({ tokens: [TOKEN_A, TOKEN_B] });
-    expect(limit).equals(ESTIMATE + 5n * 350_000n);
+    expect(limit).equals(2_500_000n);
     await manager.processExits({ tokens: [TOKEN_A, TOKEN_B] });
     expect(chain.writes[0]).property('functionName').equals('processExitsBatch');
     expect(chain.writes[0]).property('gasLimit').equals(limit);
@@ -296,7 +286,7 @@ describe('PlasmaWithdrawManager.getProcessExitsGasLimit', () => {
 });
 
 describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
-  it('rejects a limit one below ON_FINALIZE_GAS_LIMIT + 30000 and sends nothing', async () => {
+  it('rejects a limit one below PROCESS_EXIT_GAS_LIMIT + 100000 and sends nothing', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     const err = await rejection(() =>
@@ -305,7 +295,7 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     expect(err).instanceOf(ExitError);
     const low = ExitGasLimitTooLowError.find(err);
     expect(low?.info.gasLimit).equals(FLOOR - 1n);
-    expect(low?.info.minimum).equals(330_000n);
+    expect(low?.info.minimum).equals(900_000n);
     expect(chain.writes).lengthOf(0);
     expect(chain.estimates).lengthOf(0);
   });
@@ -314,26 +304,26 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     await managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR });
-    expect(FLOOR).equals(330_000n);
-    expect(chain.writes[0]).property('gasLimit').equals(330_000n);
+    expect(FLOOR).equals(900_000n);
+    expect(chain.writes[0]).property('gasLimit').equals(900_000n);
     expect(chain.estimates).lengthOf(0);
   });
 
-  it('sends the SDK one-exit default and a 600000 limit untouched', async () => {
+  it('sends the SDK one-exit default and a 900000 limit untouched', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     const manager = managerOn(chain);
-    await manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: ESTIMATE + 350_000n });
-    await manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 600_000n });
-    expect(chain.writes[0]).property('gasLimit').equals(509_335n);
-    expect(chain.writes[1]).property('gasLimit').equals(600_000n);
+    await manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 1_100_000n });
+    await manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 900_000n });
+    expect(chain.writes[0]).property('gasLimit').equals(1_100_000n);
+    expect(chain.writes[1]).property('gasLimit').equals(900_000n);
   });
 
   it('sends the default limit when none is given, whatever the floor is', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
     await managerOn(chain).processExits({ tokens: [TOKEN_A] });
-    expect(chain.writes[0]).property('gasLimit').equals(509_335n);
+    expect(chain.writes[0]).property('gasLimit').equals(1_100_000n);
   });
 
   it('sends a limit above the cap untouched: the caller always wins above the floor', async () => {
@@ -343,47 +333,27 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     expect(chain.writes[0]).property('gasLimit').equals(20_000_000n);
   });
 
-  it('uses the value the contract reports, not a hardcoded one', async () => {
-    const chain = new ParentChain();
-    chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-    chain.onFinalize = 500_000n;
-    const err = await rejection(() =>
-      managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR })
-    );
-    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(530_000n);
-  });
+  it.each([600_000n, 847_000n])(
+    'rejects a %s limit, which pays no exit after the upgrade',
+    async (gasLimit) => {
+      const chain = new ParentChain();
+      chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+      const err = await rejection(() =>
+        managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit })
+      );
+      expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(900_000n);
+      expect(chain.writes).lengthOf(0);
+    }
+  );
 
-  it('does not read the constant when no limit is given', async () => {
+  it('reads no gas constant from the contract, with or without a limit', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-    await managerOn(chain).processExits({ tokens: [TOKEN_A] });
-    expect(chain.reads_('ON_FINALIZE_GAS_LIMIT')).lengthOf(0);
-  });
-
-  it('rethrows a failed read as the same object, caches nothing, and reads again on the next call', async () => {
-    const chain = new ParentChain();
-    chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-    const libraryError = new Error('rpc down');
-    chain.onFinalize = libraryError;
     const manager = managerOn(chain);
-
-    const err = await rejection(() =>
-      manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 329_999n })
-    );
-    expect(err).equals(libraryError);
-    expect(chain.writes).lengthOf(0);
-    const prepared = await rejection(() =>
-      manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: 330_000n })
-    );
-    expect(prepared).equals(libraryError);
-    expect(chain.prepares).lengthOf(0);
-
-    chain.onFinalize = 400_000n;
-    const next = await rejection(() =>
-      manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 330_000n })
-    );
-    expect(ExitGasLimitTooLowError.find(next)?.info.minimum).equals(430_000n);
-    expect(chain.reads_('ON_FINALIZE_GAS_LIMIT')).lengthOf(3);
+    await manager.processExits({ tokens: [TOKEN_A] });
+    await manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR });
+    expect(chain.reads_('ON_FINALIZE_GAS_LIMIT')).lengthOf(0);
+    expect(chain.writes).lengthOf(2);
   });
 
   it('applies the floor when preparing, and prepares a limit at the minimum', async () => {
@@ -398,241 +368,4 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
     await manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR });
     expect(chain.prepares).lengthOf(1);
   });
-});
-
-// --- ON_FINALIZE_GAS_LIMIT fallback, on the real libraries ----------------------
-//
-// Only the JSON-RPC transport is stubbed. Each library turns the node's answer
-// into its own error shape, and the manager's classification of that shape is
-// what is under test, so the stub must not stand in for the library.
-
-/** What the stub node does for the `ON_FINALIZE_GAS_LIMIT` call. */
-type ConstantAnswer =
-  | { kind: 'value'; value: bigint }
-  | { kind: 'return'; data: Hex }
-  | { kind: 'rpc-error'; code: number; message: string; data?: Hex }
-  | { kind: 'transport-failure' };
-
-const word = (n: bigint): Hex => hex32(n);
-const addressWord = (address: Hex): Hex => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
-
-const SELECTOR_EXITS_QUEUES = toFunctionSelector('function exitsQueues(address)');
-const SELECTOR_CURRENT_SIZE = toFunctionSelector('function currentSize()');
-const SELECTOR_ON_FINALIZE = toFunctionSelector('function ON_FINALIZE_GAS_LIMIT()');
-
-/** `Error(string)` revert data for `reason`. */
-const revertData = (reason: string): Hex => {
-  const bytes = new TextEncoder().encode(reason);
-  const padded = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .padEnd(64, '0');
-  return `0x08c379a0${word(32n).slice(2)}${word(BigInt(bytes.length)).slice(2)}${padded}`;
-};
-
-/** A node with one queued exit for `TOKEN_A`, answering the constant as scripted. */
-class StubNode {
-  answer: ConstantAnswer = { kind: 'value', value: ON_FINALIZE };
-  /** One entry per `ON_FINALIZE_GAS_LIMIT` call that reached the node. */
-  readonly constantReads: number[] = [];
-  readonly transportError = new TypeError('fetch failed');
-
-  /** The `eth_call` outcome: a result, or the JSON-RPC error body the node answers with. */
-  call(data: string): { result: Hex } | { error: { code: number; message: string; data?: Hex } } {
-    const selector = data.slice(0, 10);
-    if (selector === SELECTOR_EXITS_QUEUES) return { result: addressWord(QUEUE_A) };
-    if (selector === SELECTOR_CURRENT_SIZE) return { result: word(1n) };
-    if (selector !== SELECTOR_ON_FINALIZE) {
-      return { error: { code: -32601, message: `stub node: unexpected call ${selector}` } };
-    }
-    this.constantReads.push(this.constantReads.length);
-    const { answer } = this;
-    switch (answer.kind) {
-      case 'value':
-        return { result: word(answer.value) };
-      case 'return':
-        return { result: answer.data };
-      case 'rpc-error':
-        return {
-          error: {
-            code: answer.code,
-            message: answer.message,
-            ...(answer.data !== undefined ? { data: answer.data } : {})
-          }
-        };
-      case 'transport-failure':
-        throw this.transportError;
-    }
-  }
-}
-
-const callData = (params: unknown): string => {
-  if (!Array.isArray(params)) return '';
-  const first: unknown = params[0];
-  const data: unknown =
-    typeof first === 'object' && first !== null ? Reflect.get(first, 'data') : '';
-  return typeof data === 'string' ? data : '';
-};
-
-/** A thrown node error, as an EIP-1193 / ethers v5 transport raises it. */
-const thrownBy = (error: { code: number; message: string; data?: Hex }): Error =>
-  Object.assign(new Error(error.message), error);
-
-const nodeAnswer = (node: StubNode, method: string, params: unknown): unknown => {
-  if (method === 'eth_chainId') return '0x1';
-  if (method === 'net_version') return '1';
-  if (method !== 'eth_call') throw new Error(`stub node: unexpected RPC ${method}`);
-  const outcome = node.call(callData(params));
-  if ('error' in outcome) throw thrownBy(outcome.error);
-  return outcome.result;
-};
-
-class V5Provider extends v5providers.StaticJsonRpcProvider {
-  private readonly node: StubNode;
-  constructor(node: StubNode) {
-    super('http://stub.invalid', { chainId: 1, name: 'stub' });
-    this.node = node;
-  }
-  override async send(method: string, params: unknown[]): Promise<unknown> {
-    return nodeAnswer(this.node, method, params);
-  }
-}
-
-class V6Provider extends JsonRpcApiProvider {
-  private readonly node: StubNode;
-  constructor(node: StubNode) {
-    super(Network.from(1), { staticNetwork: true, batchMaxCount: 1 });
-    this.node = node;
-  }
-  override async _send(
-    payload: JsonRpcPayload | JsonRpcPayload[]
-  ): Promise<Array<JsonRpcResult | JsonRpcError>> {
-    const batch = Array.isArray(payload) ? payload : [payload];
-    return batch.map((p) => {
-      try {
-        return { id: p.id, result: nodeAnswer(this.node, p.method, p.params) };
-      } catch (err) {
-        // A JSON-RPC error body keeps its code and data; anything else is a
-        // transport failure and leaves `_send` as it is.
-        const code: unknown = err instanceof Error ? Reflect.get(err, 'code') : undefined;
-        if (!(err instanceof Error) || typeof code !== 'number') throw err;
-        const data: unknown = Reflect.get(err, 'data');
-        return {
-          id: p.id,
-          error: { code, message: err.message, ...(typeof data === 'string' ? { data } : {}) }
-        };
-      }
-    });
-  }
-}
-
-const parentTransport = (node: StubNode) =>
-  custom(
-    {
-      request: async ({ method, params }: { method: string; params?: unknown }) =>
-        nodeAnswer(node, method, params)
-    },
-    // viem retries a failed call by default, which only slows the failure rows.
-    { retryCount: 0 }
-  );
-
-const LIBRARIES: Array<[string, (node: StubNode) => Adapter]> = [
-  [
-    'viem',
-    (node) => viemAdapter({ public: createPublicClient({ transport: parentTransport(node) }) })
-  ],
-  ['ethers v5', (node) => ethersV5Adapter({ provider: new V5Provider(node) })],
-  ['ethers v6', (node) => ethersV6Adapter({ provider: new V6Provider(node) })]
-];
-
-/** The contract answered, but has no usable `ON_FINALIZE_GAS_LIMIT`. */
-const ABSENT: Array<[string, ConstantAnswer]> = [
-  ['an empty return', { kind: 'return', data: '0x' }],
-  ['an undecodable return', { kind: 'return', data: '0x1234' }],
-  [
-    'a revert with data',
-    { kind: 'rpc-error', code: 3, message: 'execution reverted: nope', data: revertData('nope') }
-  ],
-  ['a revert without data', { kind: 'rpc-error', code: 3, message: 'execution reverted' }]
-];
-
-/** Failures that never reached the contract, or that merely look like a revert. */
-const NOT_AN_ANSWER: Array<[string, ConstantAnswer]> = [
-  ['a transport failure', { kind: 'transport-failure' }],
-  ['an internal RPC error', { kind: 'rpc-error', code: -32603, message: 'internal error' }],
-  [
-    // viem maps this to a ContractFunctionRevertedError and keeps the data, so
-    // only the RPC code tells it from a revert.
-    'an internal RPC error carrying hex data',
-    { kind: 'rpc-error', code: -32603, message: 'internal error', data: revertData('proxy') }
-  ],
-  [
-    'a rate limit whose text says execution reverted',
-    { kind: 'rpc-error', code: -32005, message: 'execution reverted: rate limit exceeded' }
-  ],
-  ['a server error whose text says revert', { kind: 'rpc-error', code: -32000, message: 'revert' }]
-];
-
-describe.each(LIBRARIES)('ON_FINALIZE_GAS_LIMIT read on %s', (_library, build) => {
-  const managerOver = (node: StubNode) => {
-    const { adapter, thrown } = recordingAdapter(build(node));
-    const manager = new PlasmaWithdrawManager({
-      adapter,
-      getWithdrawManagerAddress: () => Promise.resolve(MANAGER),
-      logger: noopLogger,
-      chainId: PARENT_CHAIN_ID
-    });
-    return { manager, thrown };
-  };
-  const prepareAt = (manager: PlasmaWithdrawManager, gasLimit: bigint): Promise<unknown> =>
-    manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit });
-
-  it('uses the constant the contract returns', async () => {
-    const node = new StubNode();
-    node.answer = { kind: 'value', value: 500_000n };
-    const { manager } = managerOver(node);
-    const err = await rejection(() => prepareAt(manager, FLOOR));
-    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(530_000n);
-  });
-
-  it.each(ABSENT)(
-    'falls back to 300000 on %s, and reads the contract once',
-    async (_name, answer) => {
-      const node = new StubNode();
-      node.answer = answer;
-      const { manager } = managerOver(node);
-      const err = await rejection(() => prepareAt(manager, 329_999n));
-      expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(330_000n);
-      // The fallback is cached: a library may retry a failed call inside one
-      // read, so what is compared is the count before and after the next call.
-      const readsAfterFirst = node.constantReads.length;
-      expect(await prepareAt(manager, 330_000n))
-        .property('to')
-        .equals(MANAGER);
-      expect(node.constantReads).lengthOf(readsAfterFirst);
-    }
-  );
-
-  it.each(NOT_AN_ANSWER)(
-    'rethrows %s as the very object the library threw, with no fallback and no cache',
-    async (_name, answer) => {
-      const node = new StubNode();
-      node.answer = answer;
-      const { manager, thrown } = managerOver(node);
-
-      const err = await rejection(() => prepareAt(manager, 330_000n));
-
-      // The consumer's error is what an adapter call rejected with: not
-      // wrapped, not replaced, and no gas floor was guessed from it.
-      expect(thrown).include(err);
-      expect(isMaticjsError(err)).equals(false);
-      expect(ExitGasLimitTooLowError.has(err)).equals(false);
-
-      // The failure was not cached: the next call asks the contract again.
-      const readsAfterFailure = node.constantReads.length;
-      node.answer = { kind: 'value', value: 400_000n };
-      const next = await rejection(() => prepareAt(manager, 330_000n));
-      expect(ExitGasLimitTooLowError.find(next)?.info.minimum).equals(430_000n);
-      expect(node.constantReads.length).greaterThan(readsAfterFailure);
-    }
-  );
 });

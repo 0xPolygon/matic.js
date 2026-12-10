@@ -24,14 +24,22 @@ import {
 import { ContractCaller } from '../internal/contract-caller.js';
 
 /**
- * Gas allowed per queued exit when the SDK sizes `processExits` itself.
+ * Gas the SDK gives `processExits` for the first queued exit when it sizes
+ * the call itself.
  *
- * The withdraw manager's loop stops silently, without reverting, once
- * `gasleft()` falls to its `ON_FINALIZE_GAS_LIMIT`, so a transaction that
- * runs short of gas succeeds and leaves exits unprocessed. An estimate taken
- * from a simulation also undercounts: it measures a run that already has
- * enough gas to reach the end. The default limit is therefore the estimate
- * plus this allowance for every exit in the queue, not the estimate alone.
+ * After the Glamsterdam WithdrawManager upgrade the contract starts an exit
+ * only while `gasleft() > 800,000` ({@link PROCESS_EXIT_GAS_LIMIT}). Below
+ * that it stops without reverting, so a transaction that runs short of gas
+ * succeeds and pays nothing, and `eth_estimateGas` finds exactly that cheap
+ * run. The default limit is therefore a fixed floor, not the node's estimate.
+ * @hidden
+ */
+export const PROCESS_EXITS_BASE_GAS = 1_100_000n;
+
+/**
+ * Gas added for every queued exit after the first when the SDK sizes
+ * `processExits` itself, so the gate still passes for each later exit in
+ * the same transaction.
  * @hidden
  */
 export const PROCESS_EXITS_GAS_PER_EXIT = 350_000n;
@@ -39,37 +47,43 @@ export const PROCESS_EXITS_GAS_PER_EXIT = 350_000n;
 /**
  * Upper bound on the default `processExits` gas limit.
  *
- * `estimate + queueSize * PROCESS_EXITS_GAS_PER_EXIT` is unbounded, and a
- * transaction above the per-transaction gas cap is rejected by the node.
- * Ethereum's cap is 2^24 = 16,777,216 gas (EIP-7825); this value sits just
- * below it. A long queue is processed over several calls, since each call
- * handles as many exits as its gas allows.
+ * `PROCESS_EXITS_BASE_GAS + (queueSize - 1) * PROCESS_EXITS_GAS_PER_EXIT` is
+ * unbounded, and a transaction above the per-transaction gas cap is rejected
+ * by the node. Ethereum's cap is 2^24 = 16,777,216 gas (EIP-7825); this value
+ * sits just below it. A long queue is processed over several calls, since
+ * each call handles as many exits as its gas allows.
  * @hidden
  */
 export const MAX_PROCESS_EXITS_GAS_LIMIT = 16_000_000n;
 
 /**
- * Gas added to the contract's `ON_FINALIZE_GAS_LIMIT` to form the least
- * `gasLimit` a caller may pass to `processExits`.
- *
- * The loop runs only while `gasleft() > ON_FINALIZE_GAS_LIMIT`, and the
- * transaction spends some gas before the first check, so the smallest limit
- * that processes anything is `ON_FINALIZE_GAS_LIMIT` plus that spend, and the
- * spend grows with each empty token named ahead of the one holding the exit.
- *
- * The floor is `ON_FINALIZE_GAS_LIMIT` plus 30,000, below the smallest limit
- * that works, so the SDK never rejects a limit that can work. It is a lower
- * bound, not a sufficient limit: see {@link PlasmaWithdrawManager.processExits}.
+ * The `gasleft()` the withdraw manager requires before it starts an exit,
+ * `PROCESS_EXIT_GAS_LIMIT` in the post-Glamsterdam contract. The SDK does not
+ * read it: the contract deployed before the upgrade has no such constant, and
+ * its `ON_FINALIZE_GAS_LIMIT` (300,000) no longer bounds the loop.
  * @hidden
  */
-export const PRE_LOOP_GAS_ALLOWANCE = 30_000n;
+export const PROCESS_EXIT_GAS_LIMIT = 800_000n;
 
 /**
- * Used for `ON_FINALIZE_GAS_LIMIT` only when the withdraw manager answers the
- * read but has no such constant (see `answersWithoutConstant`). This is the value
- * the deployed contract carries.
+ * Gas added to {@link PROCESS_EXIT_GAS_LIMIT} to form the least `gasLimit` a
+ * caller may pass to `processExits`.
+ *
+ * The loop starts an exit only while `gasleft() > PROCESS_EXIT_GAS_LIMIT`,
+ * and the transaction spends some gas before the first check, so the
+ * smallest limit that processes anything is `PROCESS_EXIT_GAS_LIMIT` plus
+ * that spend, and the spend grows with each empty token named ahead of the
+ * one holding the exit.
+ *
+ * The floor is `PROCESS_EXIT_GAS_LIMIT` plus 100,000 (900,000). With one
+ * token the first limit measured to pay an exit is about 847,500 (about
+ * 47,500 spent before the gate), so the floor sits a little above it: it can
+ * refuse a limit just above that minimum, but it does not let through one in
+ * the gap that pays nothing. It is a lower bound, not a sufficient limit: see
+ * {@link PlasmaWithdrawManager.processExits}.
+ * @hidden
  */
-const FALLBACK_ON_FINALIZE_GAS_LIMIT = 300_000n;
+export const PRE_LOOP_GAS_ALLOWANCE = 100_000n;
 
 const ZERO_ADDRESS = /^0x0{40}$/i;
 
@@ -88,7 +102,6 @@ export class PlasmaWithdrawManager {
   private readonly adapter: Adapter;
   private readonly logger: Logger;
   private readonly caller: ContractCaller<typeof PlasmaWithdrawManagerABI>;
-  private onFinalizeGasLimit: Promise<bigint> | undefined;
 
   constructor(config: PlasmaWithdrawManagerConfig) {
     this.adapter = config.adapter;
@@ -101,9 +114,8 @@ export class PlasmaWithdrawManager {
       logger: config.logger,
       ...(config.defaultFrom !== undefined ? { defaultFrom: config.defaultFrom } : {}),
       ...(config.chainId !== undefined ? { chainId: config.chainId } : {}),
-      // The default limit below adds a per-exit allowance to the node's own
-      // estimate. Scaling the estimate as well would change a formula that
-      // was checked on a devnet with the unscaled figure.
+      // The default limit below is a fixed floor plus a per-exit allowance;
+      // the node's estimate is only a revert check and its value is not used.
       gasMultiplier: 1
     });
   }
@@ -134,32 +146,32 @@ export class PlasmaWithdrawManager {
    * transaction would spend gas and change nothing.
    *
    * **Default gas.** When `options.gasLimit` is omitted the limit is
-   * `min(estimateGas + queueSize * 350_000n, 16_000_000n)`, where
-   * `queueSize` counts the queued exits of all `tokens`. The per-exit
-   * allowance is there because the contract's loop stops silently when gas
-   * runs low (see {@link PROCESS_EXITS_GAS_PER_EXIT}); the cap keeps the
-   * transaction under Ethereum's per-transaction limit (see
-   * {@link MAX_PROCESS_EXITS_GAS_LIMIT}).
+   * `min(1_100_000n + (queueSize - 1n) * 350_000n, 16_000_000n)`, where
+   * `queueSize` counts the queued exits of all `tokens`. The node's estimate
+   * is not used for it: the contract starts an exit only while
+   * `gasleft() > 800,000` and otherwise stops silently, and the estimate is
+   * that cheap run (see {@link PROCESS_EXITS_BASE_GAS}). The node is still
+   * asked for an estimate first, so a call that would revert fails before
+   * anything is sent. The cap keeps the transaction under Ethereum's
+   * per-transaction limit (see {@link MAX_PROCESS_EXITS_GAS_LIMIT}).
    *
    * **Gas floor.** A `gasLimit` you pass is used exactly as given, except
-   * that one below `ON_FINALIZE_GAS_LIMIT + 30_000n` throws
+   * that one below `PROCESS_EXIT_GAS_LIMIT + 100_000n` (900,000) throws
    * an `ExitError` caused by `ExitGasLimitTooLowError` before anything is sent. The contract's loop
-   * runs only while `gasleft() > ON_FINALIZE_GAS_LIMIT`, so a limit that
+   * runs only while `gasleft() > PROCESS_EXIT_GAS_LIMIT`, so a limit that
    * cannot get the loop started completes successfully and processes nothing.
    *
-   * The floor sits below the smallest working minimum so it never rejects a
-   * limit that can work. A limit between the floor and the real minimum is
-   * accepted and can still complete as a silent no-op, more so with several
-   * tokens, because each empty token named ahead of the queue holding the
+   * The floor sits a little above the measured minimum for one token (about
+   * 847,500), so a limit just above that minimum is refused too. With several
+   * tokens a limit at or above the floor can still complete as a silent
+   * no-op, because each empty token named ahead of the queue holding the
    * exit raises the minimum. The SDK's default limit is the safe value. A
    * caller who passes the raw `eth_estimateGas` value gets a no-op: the
    * estimate is the gas the run used, not the `gasleft()` the loop needs at
    * its start. `getWithdrawStatus` is the proof
    * that an exit completed; a successful receipt is not.
    *
-   * `ON_FINALIZE_GAS_LIMIT` is read from the contract once per instance, with
-   * 300,000 used only when the contract answers but has no such constant. A
-   * transport or RPC failure on that read reaches you unchanged.
+   * The floor is fixed in the SDK, not read from the contract.
    *
    * To size a transaction you send yourself, read the same default from
    * {@link PlasmaWithdrawManager.getProcessExitsGasLimit}.
@@ -174,7 +186,7 @@ export class PlasmaWithdrawManager {
       run: async () => {
         const call = callFor(tokens);
         const queueSize = await this.requireQueuedExits(tokens);
-        await this.requireGasFloor(options.gasLimit);
+        requireGasFloor(options.gasLimit);
         const gasLimit =
           options.gasLimit ?? (await this.defaultGasLimit({ call, options, queueSize }));
         return this.caller.write(call, { ...options, gasLimit });
@@ -193,7 +205,7 @@ export class PlasmaWithdrawManager {
    * carries no gas, and a wallet, batcher or bundler that sizes the
    * transaction itself uses the node's estimate, which is the gas the run
    * used. The contract's loop needs more than that at its start (it stops
-   * silently once `gasleft()` falls to `ON_FINALIZE_GAS_LIMIT`), so a
+   * silently once `gasleft()` falls to `PROCESS_EXIT_GAS_LIMIT`), so a
    * transaction sized by the estimate alone succeeds and processes nothing.
    */
   async prepareProcessExits(
@@ -206,7 +218,7 @@ export class PlasmaWithdrawManager {
       run: async () => {
         const call = callFor(tokens);
         await this.requireQueuedExits(tokens);
-        await this.requireGasFloor(options.gasLimit);
+        requireGasFloor(options.gasLimit);
         return this.caller.prepareWrite(call, options);
       }
     });
@@ -214,13 +226,13 @@ export class PlasmaWithdrawManager {
 
   /**
    * The gas limit {@link processExits} sends when `options.gasLimit` is
-   * omitted: `min(estimateGas + queueSize * 350_000n, 16_000_000n)`, where
+   * omitted: `min(1_100_000n + (queueSize - 1n) * 350_000n, 16_000_000n)`, where
    * `queueSize` counts the queued exits of all `tokens`. Use it as the gas
    * limit of a transaction you send yourself from {@link prepareProcessExits}.
    *
    * **The sender MUST set at least this value.** The contract's loop stops
    * silently, without reverting, once `gasleft()` falls to its
-   * `ON_FINALIZE_GAS_LIMIT`. A wallet's own estimate is the gas the run used,
+   * `PROCESS_EXIT_GAS_LIMIT`. A wallet's own estimate is the gas the run used,
    * not the `gasleft()` the loop needs when it starts, so a transaction sized
    * by that estimate alone succeeds and processes nothing.
    *
@@ -260,17 +272,6 @@ export class PlasmaWithdrawManager {
     return total;
   }
 
-  private async requireGasFloor(gasLimit: bigint | undefined): Promise<void> {
-    if (gasLimit === undefined) return;
-    const minimum = (await this.readOnFinalizeGasLimit()) + PRE_LOOP_GAS_ALLOWANCE;
-    if (gasLimit < minimum) {
-      throw new ExitGasLimitTooLowError(
-        `gasLimit ${gasLimit.toString()} is below the minimum of ${minimum.toString()}. A limit that low completes successfully and processes nothing.`,
-        { info: { gasLimit, minimum } }
-      );
-    }
-  }
-
   private async defaultGasLimit({
     call,
     options,
@@ -280,45 +281,24 @@ export class PlasmaWithdrawManager {
     options: ContractCallerOptions;
     queueSize: bigint;
   }): Promise<bigint> {
-    const estimate = await this.caller.estimateGas(call, options);
-    const sized = estimate + queueSize * PROCESS_EXITS_GAS_PER_EXIT;
+    // Only a revert check: the estimate is the run that stops at the gas gate
+    // and pays nothing, so its value does not size the call.
+    await this.caller.estimateGas(call, options);
+    const sized = PROCESS_EXITS_BASE_GAS + (queueSize - 1n) * PROCESS_EXITS_GAS_PER_EXIT;
     return sized < MAX_PROCESS_EXITS_GAS_LIMIT ? sized : MAX_PROCESS_EXITS_GAS_LIMIT;
   }
-
-  /**
-   * The contract's `ON_FINALIZE_GAS_LIMIT`, read once per instance. The
-   * in-flight read is what is cached, so concurrent callers share it. The
-   * fallback is cached too, since the contract's answer will not change. A
-   * failure that is not that answer is not cached, so the next call tries
-   * the contract again.
-   */
-  private readOnFinalizeGasLimit(): Promise<bigint> {
-    this.onFinalizeGasLimit ??= this.fetchOnFinalizeGasLimit().catch((err: unknown) => {
-      this.onFinalizeGasLimit = undefined;
-      throw err;
-    });
-    return this.onFinalizeGasLimit;
-  }
-
-  /**
-   * Falls back to 300,000 only when the contract answered and the constant is
-   * absent. Every other failure is a library, wallet or transport error and
-   * is rethrown as the same object: substituting a number for a network
-   * failure would hide the failure behind a guess.
-   */
-  private async fetchOnFinalizeGasLimit(): Promise<bigint> {
-    try {
-      return await this.caller.read('ON_FINALIZE_GAS_LIMIT', []);
-    } catch (err) {
-      if (!answersWithoutConstant(err)) throw err;
-      this.logger.warn(
-        { err },
-        'the withdraw manager answered without an ON_FINALIZE_GAS_LIMIT; using the fallback'
-      );
-      return FALLBACK_ON_FINALIZE_GAS_LIMIT;
-    }
-  }
 }
+
+const requireGasFloor = (gasLimit: bigint | undefined): void => {
+  if (gasLimit === undefined) return;
+  const minimum = PROCESS_EXIT_GAS_LIMIT + PRE_LOOP_GAS_ALLOWANCE;
+  if (gasLimit < minimum) {
+    throw new ExitGasLimitTooLowError(
+      `gasLimit ${gasLimit.toString()} is below the minimum of ${minimum.toString()}. A limit that low completes successfully and processes nothing.`,
+      { info: { gasLimit, minimum } }
+    );
+  }
+};
 
 /**
  * A write of the withdraw manager that ends an exit. The descriptor ties each
@@ -353,96 +333,4 @@ const operationInfo = ({
     method: callFor(tokens).method,
     ...(tokens.length === 1 && only !== undefined ? { tokenAddress: only } : {})
   };
-};
-
-// --- classifying a failed `ON_FINALIZE_GAS_LIMIT` read -------------------------
-
-/** viem errors raised while decoding returned data that is empty or too short. */
-const VIEM_UNDECODABLE_RETURN = new Set([
-  'ContractFunctionZeroDataError',
-  'AbiDecodingZeroDataError',
-  'AbiDecodingDataSizeTooSmallError',
-  'AbiDecodingDataSizeInvalidError'
-]);
-
-/** EIP-1474's code for a call the EVM reverted; a rate limit or a crash has another. */
-const EXECUTION_REVERTED_RPC_CODE = 3;
-
-const MAX_CHAIN_LENGTH = 10;
-
-const indexable = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-
-const propertyOf = (value: unknown, key: string): unknown =>
-  indexable(value) ? value[key] : undefined;
-
-/** `0x` alone is valid hex and is what an empty return looks like. */
-const carriesHex = (value: unknown): boolean =>
-  typeof value === 'string' && /^0x[0-9a-f]*$/i.test(value);
-
-/**
- * The error and what it wraps, outermost first: viem keeps the inner error
- * at `cause`, ethers v5 at `error`, ethers v6 at `info.error`.
- */
-const errorChain = (err: unknown): unknown[] => {
-  const chain: unknown[] = [];
-  let link: unknown = err;
-  while (indexable(link) && !chain.includes(link) && chain.length < MAX_CHAIN_LENGTH) {
-    chain.push(link);
-    link = link['cause'] ?? link['error'] ?? propertyOf(link['info'], 'error');
-  }
-  return chain;
-};
-
-/**
- * Whether a failed read of `ON_FINALIZE_GAS_LIMIT` is the contract's own
- * answer that the constant is not there: it returned nothing, or nothing
- * decodable, or it reverted.
- *
- * It judges by the shape each library gives that answer, never by message
- * text, because a network failure can carry any words (a rate-limit body can
- * say "execution reverted"). All three libraries also report failures that
- * never reached the contract as a call revert, so a revert counts only when
- * the node itself reported one (RPC code 3) or the library saw the call
- * return empty or undecodable data. A failure that fits none of these is not
- * an answer, and the caller rethrows it unchanged. A revert a node reports
- * under another code is rethrown too: failing loudly is the safe side of that
- * doubt.
- *
- * - viem: a zero-data or too-short-data decoding error, or a
- *   `ContractFunctionRevertedError` over code 3. viem builds that error from a
- *   -32603 internal error as well and keeps its data, so the data alone does
- *   not show the contract answered.
- * - ethers v5: `CALL_EXCEPTION` wrapping no error (the call returned empty or
- *   revert data), or wrapping one with code 3.
- * - ethers v6: `BAD_DATA` from decoding the return value (it carries the
- *   `value` and the `info.method` of the decode), or `CALL_EXCEPTION` as for
- *   v5 with the wrapped error at `info.error`.
- */
-const answersWithoutConstant = (err: unknown): boolean => {
-  const chain = errorChain(err);
-  const [top, wrapped] = chain;
-  const nodeReportedRevert = chain.some(
-    (link) => propertyOf(link, 'code') === EXECUTION_REVERTED_RPC_CODE
-  );
-
-  if (chain.some((link) => VIEM_UNDECODABLE_RETURN.has(String(propertyOf(link, 'name'))))) {
-    return true;
-  }
-  const viemRevert = chain.find(
-    (link) => propertyOf(link, 'name') === 'ContractFunctionRevertedError'
-  );
-  if (viemRevert !== undefined) {
-    return nodeReportedRevert;
-  }
-
-  const code = propertyOf(top, 'code');
-  if (code === 'CALL_EXCEPTION') return wrapped === undefined || nodeReportedRevert;
-  if (code === 'BAD_DATA') {
-    return (
-      carriesHex(propertyOf(top, 'value')) &&
-      typeof propertyOf(propertyOf(top, 'info'), 'method') === 'string'
-    );
-  }
-  return false;
 };
