@@ -1,5 +1,13 @@
 # @polygonlabs/maticjs
 
+## 4.2.0
+
+### Minor Changes
+
+- [#518](https://github.com/0xPolygon/matic.js/pull/518) [`0ea9566`](https://github.com/0xPolygon/matic.js/commit/0ea9566f9e77c9d6551110f27b154c51d35a5487) Thanks [@maticjs-meta-sync-bot](https://github.com/apps/maticjs-meta-sync-bot)! - Update the vendored contract ABIs to `@polygonlabs/meta` 1.2.1.
+
+  The published ABI files remove or change at least one item.
+
 ## 4.1.0
 
 ### Minor Changes
