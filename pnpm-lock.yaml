@@ -116,8 +116,8 @@ importers:
         version: 2.54.0(typescript@5.9.3)(zod@4.6.7)
     devDependencies:
       '@polygonlabs/meta':
-        specifier: ^1.1.1
-        version: 1.1.1
+        specifier: ^1.2.1
+        version: 1.2.1
       '@tsconfig/node20':
         specifier: ^20.0.0
         version: 20.1.9
@@ -884,8 +884,8 @@ packages:
       typescript:
         optional: true
 
-  '@polygonlabs/meta@1.1.1':
-    resolution: {integrity: sha512-q+4jQ85zpUXlyjt+bxfI0o/ZZo7e+3RVIMflr58vZHR6IpG6pK3PgsXL9zWxlGpnHSuaaBZBf8Fe/h6h1vryzg==}
+  '@polygonlabs/meta@1.2.1':
+    resolution: {integrity: sha512-QVcME+UND9O6l383gATYA2h7QQWLE5M22tf8xuv3xoCYZy+cSiXJiFzAzwHMQqr/a3Zx2sCkZNir6RiU0fasXA==}
     engines: {node: '>=20'}
 
   '@polygonlabs/verror@1.2.1':
@@ -4036,7 +4036,7 @@ snapshots:
       - eslint-plugin-import
       - supports-color
 
-  '@polygonlabs/meta@1.1.1': {}
+  '@polygonlabs/meta@1.2.1': {}
 
   '@polygonlabs/verror@1.2.1': {}
 
