@@ -706,10 +706,11 @@ export class PlasmaERC20 {
    * Returns the gas limit to set on a completeWithdraw transaction that you send yourself.
    *
    * It is the limit {@link completeWithdraw} uses when you pass no `gasLimit`:
-   * when the contract declares `PROCESS_EXIT_GAS_LIMIT`, that value plus
-   * 300,000, plus 350,000 gas for each exit in this token's queue after the
-   * first (1,100,000 for one exit at an 800,000 gate); when it does not, the
-   * node's estimate plus 350,000 gas for every exit in the queue. Never more
+   * when the contract declares `PROCESS_EXIT_GAS_LIMIT`, the larger of that
+   * value plus 300,000 (plus 350,000 gas for each exit in this token's queue
+   * after the first) and the node's estimate plus 350,000 gas for every exit
+   * in the queue (1,100,000 for one exit at an 800,000 gate); when it does
+   * not, the node's estimate plus 350,000 gas for every exit in the queue. Never more
    * than 16,000,000. Use it as the gas limit of a
    * transaction you send from {@link prepareCompleteWithdraw}. A POL handle
    * reads the MATIC queue, as `completeWithdraw` does.

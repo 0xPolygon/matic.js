@@ -326,12 +326,12 @@ describe('PlasmaERC20 gas for completeWithdraw', () => {
     expect(await token.getCompleteWithdrawGasLimit()).equals(expected);
     await token.completeWithdraw();
     expect(parent.writes[0]).property('gasLimit').equals(expected);
-    const low = await rejection(() => token.completeWithdraw({ gasLimit: 899_999n }));
-    expect(ExitGasLimitTooLowError.find(low)?.info.minimum).equals(900_000n);
-    const lowPrepare = await rejection(() => token.prepareCompleteWithdraw({ gasLimit: 899_999n }));
-    expect(ExitGasLimitTooLowError.find(lowPrepare)?.info.minimum).equals(900_000n);
-    await token.completeWithdraw({ gasLimit: 900_000n });
-    expect(parent.writes[1]).property('gasLimit').equals(900_000n);
+    const low = await rejection(() => token.completeWithdraw({ gasLimit: 849_999n }));
+    expect(ExitGasLimitTooLowError.find(low)?.info.minimum).equals(850_000n);
+    const lowPrepare = await rejection(() => token.prepareCompleteWithdraw({ gasLimit: 849_999n }));
+    expect(ExitGasLimitTooLowError.find(lowPrepare)?.info.minimum).equals(850_000n);
+    await token.completeWithdraw({ gasLimit: 850_000n });
+    expect(parent.writes[1]).property('gasLimit').equals(850_000n);
   });
 });
 

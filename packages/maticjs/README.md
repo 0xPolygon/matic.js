@@ -549,10 +549,13 @@ never read.
 >   the receipt, call `getWithdrawStatus` and look for `{ exited: true }`.
 > - **Default gas.** Without `options.gasLimit`, the SDK reads the gas gate the
 >   contract declares. When the contract has `PROCESS_EXIT_GAS_LIMIT`, the limit is
->   that value plus 300,000, plus `PROCESS_EXITS_GAS_PER_EXIT` (350,000 gas) for
->   every exit in the queue after the first, so 1,100,000 for one exit at an
->   800,000 gate. The node's estimate is not used there: it is the cheap run that
->   stops at the gate and pays nothing. When the contract does not have it, the
+>   the larger of that value plus 300,000 (plus `PROCESS_EXITS_GAS_PER_EXIT`,
+>   350,000 gas, for every exit in the queue after the first) and the node's
+>   estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every exit in the queue, so
+>   1,100,000 for one exit at an 800,000 gate. The gate-based value carries the
+>   limit because the node's estimate is the cheap run that stops at the gate and
+>   pays nothing; the estimate-based value keeps a gate of 0 or a small one from
+>   leaving the limit too low. When the contract does not have it, the
 >   limit is the node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every exit in
 >   the queue. Either way it is capped at `MAX_PROCESS_EXITS_GAS_LIMIT` (16,000,000
 >   gas), which keeps the transaction under Ethereum's per-transaction gas cap. Both
@@ -575,15 +578,15 @@ never read.
 >   exception: a limit below the floor is refused with `ExitGasLimitTooLowError`
 >   before anything is sent, because it may not get the contract's loop started,
 >   and then the call succeeds and pays nothing. The floor is the contract's `PROCESS_EXIT_GAS_LIMIT` plus
->   100,000 gas for the call's own overhead (900,000 at an 800,000 gate), or, on a
+>   50,000 gas for the call's own overhead (850,000 at an 800,000 gate), or, on a
 >   contract without it, its `ON_FINALIZE_GAS_LIMIT` reserve plus
 >   `PRE_LOOP_GAS_ALLOWANCE` (30,000 gas).
 >   `info.minimum` on that error is the floor. Read it rather
->   than hardcoding a number, because it follows the contract. The floor is
->   conservative: where the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits a
->   little above the smallest limit measured to pay one exit (about 847,500 at an
->   800,000 gate), so a limit just under the floor can still pay an exit and is
->   refused anyway. A limit at or above the floor can still complete without
+>   than hardcoding a number, because it follows the contract. The floor is a
+>   lower bound: where the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits just
+>   below the smallest limit measured to pay one exit (about 852,167 at an
+>   800,000 gate), so no limit that pays is refused. A limit between the floor and
+>   about 852,000 completes without processing anything, and a higher one can still complete without
 >   processing anything, more so when you name several tokens.
 >   Passing the raw `eth_estimateGas` value always does, because the estimate is
 >   the gas the run used, not the gas the loop needs left at its start. Leave

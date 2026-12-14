@@ -502,8 +502,9 @@ export class PlasmaClient {
    * is `ExitQueueEmptyError`, and sends nothing; someone else may already have processed yours, so read
    * `getWithdrawStatus` before retrying. Without `options.gasLimit` the gas
    * limit follows the gas gate the deployed contract declares. With
-   * `PROCESS_EXIT_GAS_LIMIT` it is that value plus 300,000, plus 350,000 gas for
-   * each queued exit after the first; without it, the node's estimate plus
+   * `PROCESS_EXIT_GAS_LIMIT` it is the larger of that value plus 300,000 (plus
+   * 350,000 gas for each queued exit after the first) and the node's estimate
+   * plus 350,000 gas per queued exit; without it, the node's estimate plus
    * 350,000 gas per queued exit. Either way never more than 16,000,000. A
    * `gasLimit` below the least the SDK accepts, which may not get the contract's exit loop started, is refused with an
    * `ExitError` whose cause is `ExitGasLimitTooLowError`; a higher one is
@@ -561,10 +562,12 @@ export class PlasmaClient {
    * Returns the gas limit to set on a processExits transaction that you send yourself.
    *
    * It is the limit {@link processExits} uses when you pass no `gasLimit`.
-   * When the contract declares `PROCESS_EXIT_GAS_LIMIT` it is that value plus
-   * 300,000, plus 350,000 gas for each queued exit of the tokens after the
-   * first (1,100,000 for one exit at an 800,000 gate); when it does not, the
-   * node's estimate plus 350,000 gas for every queued exit of the tokens. It
+   * When the contract declares `PROCESS_EXIT_GAS_LIMIT` it is the larger of
+   * that value plus 300,000 (plus 350,000 gas for each queued exit of the
+   * tokens after the first) and the node's estimate plus 350,000 gas for every
+   * queued exit of the tokens (1,100,000 for one exit at an 800,000 gate); when
+   * it does not, the node's estimate plus 350,000 gas for every queued exit of
+   * the tokens. It
    * is never more than 16,000,000. Use it with {@link prepareProcessExits}.
    *
    * **The sender MUST set at least this value.** The contract pays out exits

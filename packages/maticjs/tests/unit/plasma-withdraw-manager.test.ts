@@ -427,9 +427,23 @@ describe('PlasmaWithdrawManager.processExits caller gas limit', () => {
 const GATE = 800_000n;
 const GATE_FLOOR = GATE + PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE;
 
-/** The default limit for `size` queued exits at gate `gate`, written out from the formula. */
-const gateDefault = (gate: bigint, size: bigint): bigint => {
-  const sized = gate + 300_000n + (size - 1n) * 350_000n;
+/**
+ * The default limit for `size` queued exits at gate `gate` and node estimate
+ * `estimate`, written out from the formula: the larger of the gate-based and
+ * the estimate-based value, capped at 16,000,000.
+ */
+const gateDefault = ({
+  gate,
+  size,
+  estimate = ESTIMATE
+}: {
+  gate: bigint;
+  size: bigint;
+  estimate?: bigint;
+}): bigint => {
+  const gateBased = gate + 300_000n + (size - 1n) * 350_000n;
+  const estimateBased = estimate + size * 350_000n;
+  const sized = gateBased > estimateBased ? gateBased : estimateBased;
   return sized < 16_000_000n ? sized : 16_000_000n;
 };
 
@@ -441,10 +455,10 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
   };
 
   it('pins the constants the floor and the default are built from', () => {
-    expect(PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE).equals(100_000n);
+    expect(PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE).equals(50_000n);
     expect(PROCESS_EXIT_FIRST_EXIT_GAS).equals(300_000n);
     expect(PRE_LOOP_GAS_ALLOWANCE).equals(30_000n);
-    expect(GATE_FLOOR).equals(900_000n);
+    expect(GATE_FLOOR).equals(850_000n);
   });
 
   describe('default gas', () => {
@@ -459,7 +473,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
         chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: n });
         await managerOn(chain).processExits({ tokens: [TOKEN_A] });
         expect(chain.writes[0]).property('gasLimit').equals(expected);
-        expect(gateDefault(GATE, n)).equals(expected);
+        expect(gateDefault({ gate: GATE, size: n })).equals(expected);
       }
     );
 
@@ -485,20 +499,60 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       chain.queue({ token: TOKEN_B, queue: QUEUE_B, size: 3n });
       await managerOn(chain).processExits({ tokens: [TOKEN_A, TOKEN_B] });
       expect(chain.writes[0]).property('functionName').equals('processExitsBatch');
-      expect(chain.writes[0]).property('gasLimit').equals(gateDefault(GATE, 5n));
+      expect(chain.writes[0])
+        .property('gasLimit')
+        .equals(gateDefault({ gate: GATE, size: 5n }));
     });
 
-    it('does not use the node estimate, whatever it is', async () => {
-      const low = upgraded();
-      low.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-      low.estimate = 50_000n;
-      const high = upgraded();
-      high.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-      high.estimate = 2_000_000n;
-      await managerOn(low).processExits({ tokens: [TOKEN_A] });
-      await managerOn(high).processExits({ tokens: [TOKEN_A] });
-      expect(low.writes[0]).property('gasLimit').equals(1_100_000n);
-      expect(high.writes[0]).property('gasLimit').equals(1_100_000n);
+    it('is the gate-based value while the node estimate is the smaller term', async () => {
+      const chain = upgraded();
+      chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+      chain.estimate = 50_000n;
+      await managerOn(chain).processExits({ tokens: [TOKEN_A] });
+      expect(chain.writes[0]).property('gasLimit').equals(1_100_000n);
+    });
+
+    it('is the estimate plus 350000 per queued exit when that exceeds the gate-based value', async () => {
+      const chain = upgraded();
+      chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 2n });
+      chain.estimate = 2_000_000n;
+      const manager = managerOn(chain);
+      expect(await manager.getProcessExitsGasLimit({ tokens: [TOKEN_A] })).equals(2_700_000n);
+      await manager.processExits({ tokens: [TOKEN_A] });
+      expect(chain.writes[0]).property('gasLimit').equals(2_700_000n);
+    });
+
+    it.each([
+      // gate, size, estimate -> max(gate + 300000 + (size - 1) * 350000, estimate + size * 350000)
+      [0n, 1n, ESTIMATE],
+      [0n, 3n, ESTIMATE],
+      [1n, 1n, ESTIMATE],
+      [100_000n, 2n, ESTIMATE],
+      [100_000n, 1n, 1_000_000n],
+      [GATE, 1n, 2_000_000n],
+      [GATE, 4n, ESTIMATE]
+    ])(
+      'is max(gate-based, estimate + queue x 350000): gate %s, %s exits, estimate %s',
+      async (gate, size, estimate) => {
+        const chain = upgraded(gate);
+        chain.queue({ token: TOKEN_A, queue: QUEUE_A, size });
+        chain.estimate = estimate;
+        const expected = gateDefault({ gate, size, estimate });
+        const manager = managerOn(chain);
+        expect(await manager.getProcessExitsGasLimit({ tokens: [TOKEN_A] })).equals(expected);
+        await manager.processExits({ tokens: [TOKEN_A] });
+        expect(chain.writes[0]).property('gasLimit').equals(expected);
+      }
+    );
+
+    it('does not leave the default below the estimate-based value when the gate is 0', async () => {
+      const chain = upgraded(0n);
+      chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+      await managerOn(chain).processExits({ tokens: [TOKEN_A] });
+      // The gate-based value alone would be 300000.
+      expect(chain.writes[0])
+        .property('gasLimit')
+        .equals(ESTIMATE + 350_000n);
     });
 
     it('is capped at the 16M limit for a long queue', async () => {
@@ -508,8 +562,8 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       expect(long.writes[0]).property('gasLimit').equals(MAX_PROCESS_EXITS_GAS_LIMIT);
     });
 
-    it('sends the 16M cap when the gate leaves it exactly at the floor (gate 15,900,000)', async () => {
-      const chain = upgraded(15_900_000n);
+    it('sends the 16M cap when the gate leaves it exactly at the floor (gate 15,950,000)', async () => {
+      const chain = upgraded(15_950_000n);
       chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
       const manager = managerOn(chain);
       expect(await manager.getProcessExitsGasLimit({ tokens: [TOKEN_A] })).equals(16_000_000n);
@@ -520,13 +574,13 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       expect(chain.writes[1]).property('gasLimit').equals(16_000_000n);
     });
 
-    it.each([15_900_001n, 20_000_000n])(
+    it.each([15_950_001n, 20_000_000n])(
       'refuses to send or recommend the capped default when it is below the floor (gate %s), reading the gate once',
       async (gate) => {
         const chain = upgraded(gate);
         chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
         const manager = managerOn(chain);
-        const minimum = gate + 100_000n;
+        const minimum = gate + 50_000n;
 
         const sent = await rejection(() => manager.processExits({ tokens: [TOKEN_A] }));
         expect(sent).instanceOf(ExitError);
@@ -588,7 +642,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
   });
 
   describe('caller gas limit', () => {
-    it('refuses a limit one below the gate plus 100000 and sends nothing', async () => {
+    it('refuses a limit one below the gate plus 50000 and sends nothing', async () => {
       const chain = upgraded();
       chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
       const err = await rejection(() =>
@@ -596,8 +650,8 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       );
       expect(err).instanceOf(ExitError);
       const low = ExitGasLimitTooLowError.find(err);
-      expect(low?.info.gasLimit).equals(899_999n);
-      expect(low?.info.minimum).equals(900_000n);
+      expect(low?.info.gasLimit).equals(849_999n);
+      expect(low?.info.minimum).equals(850_000n);
       expect(chain.writes).lengthOf(0);
       expect(chain.estimates).lengthOf(0);
     });
@@ -606,7 +660,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       const chain = upgraded();
       chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
       await managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: GATE_FLOOR });
-      expect(chain.writes[0]).property('gasLimit').equals(900_000n);
+      expect(chain.writes[0]).property('gasLimit').equals(850_000n);
       expect(chain.estimates).lengthOf(0);
     });
 
@@ -620,8 +674,8 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
     });
 
     it.each([
-      [500_000n, 600_000n],
-      [1_200_000n, 1_300_000n]
+      [500_000n, 550_000n],
+      [1_200_000n, 1_250_000n]
     ])(
       'derives the minimum from the gate the contract declares: gate %s -> minimum %s',
       async (gate, minimum) => {
@@ -654,7 +708,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       const err = await rejection(() =>
         manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: GATE_FLOOR - 1n })
       );
-      expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(900_000n);
+      expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(850_000n);
       expect(chain.prepares).lengthOf(0);
       await manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: GATE_FLOOR });
       expect(chain.prepares).lengthOf(1);
@@ -680,11 +734,11 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
         libraryError
       );
       expect(
-        await rejection(() => manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 900_000n }))
+        await rejection(() => manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: 850_000n }))
       ).equals(libraryError);
       expect(
         await rejection(() =>
-          manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: 900_000n })
+          manager.prepareProcessExits({ tokens: [TOKEN_A] }, { gasLimit: 850_000n })
         )
       ).equals(libraryError);
       expect(await rejection(() => manager.getProcessExitsGasLimit({ tokens: [TOKEN_A] }))).equals(
@@ -733,7 +787,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       const after = await rejection(() =>
         manager.processExits({ tokens: [TOKEN_A] }, { gasLimit: FLOOR })
       );
-      expect(ExitGasLimitTooLowError.find(after)?.info.minimum).equals(900_000n);
+      expect(ExitGasLimitTooLowError.find(after)?.info.minimum).equals(850_000n);
     });
 
     it('follows a changed gate on the next call too', async () => {
@@ -768,14 +822,26 @@ describe('PlasmaWithdrawManager on the contract before the upgrade', () => {
     expect(chain.writes[1]).property('gasLimit').equals(330_000n);
   });
 
-  it('also treats a revert of the new getter as the contract not having it', async () => {
+  it('treats empty return data from the new getter as no gate', async () => {
     const chain = new ParentChain();
     chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
-    chain.processExitGate = Object.assign(new Error('execution reverted'), {
+    chain.processExitGate = Object.assign(new Error('returned no data'), {
       name: 'AbiDecodingZeroDataError'
     });
     await managerOn(chain).processExits({ tokens: [TOKEN_A] });
     expect(chain.writes[0]).property('gasLimit').equals(509_335n);
+  });
+
+  it('treats a revert of the new getter reported by the node as no gate', async () => {
+    const chain = new ParentChain();
+    chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
+    chain.processExitGate = Object.assign(new Error('execution reverted'), {
+      name: 'ContractFunctionRevertedError',
+      cause: Object.assign(new Error('execution reverted'), { code: 3 })
+    });
+    await managerOn(chain).processExits({ tokens: [TOKEN_A] });
+    expect(chain.writes[0]).property('gasLimit').equals(509_335n);
+    expect(chain.reads_('ON_FINALIZE_GAS_LIMIT')).lengthOf(0);
   });
 });
 
@@ -1057,22 +1123,32 @@ describe.each(LIBRARIES)('PROCESS_EXIT_GAS_LIMIT read on %s', (_library, build) 
     node.gate = { kind: 'value', value: 1_000_000n };
     node.answer = { kind: 'transport-failure' };
     const { manager } = managerOver(node);
-    const err = await rejection(() => prepareAt(manager, 1_099_999n));
-    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(1_100_000n);
-    expect(await prepareAt(manager, 1_100_000n))
+    const err = await rejection(() => prepareAt(manager, 1_049_999n));
+    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(1_050_000n);
+    expect(await prepareAt(manager, 1_050_000n))
       .property('to')
       .equals(MANAGER);
     expect(await defaultLimit(manager)).equals(1_300_000n);
     expect(node.constantReads).lengthOf(0);
   });
 
-  it('reads 800000 as the 900000 floor and the 1.1M default', async () => {
+  it('reads 800000 as the 850000 floor and the 1.1M default, refusing 849999 and accepting 850000', async () => {
     const node = new StubNode();
     node.gate = { kind: 'value', value: GATE };
     const { manager } = managerOver(node);
-    const err = await rejection(() => prepareAt(manager, 899_999n));
-    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(900_000n);
+    const err = await rejection(() => prepareAt(manager, GATE_FLOOR - 1n));
+    expect(ExitGasLimitTooLowError.find(err)?.info.minimum).equals(850_000n);
+    expect(await prepareAt(manager, GATE_FLOOR))
+      .property('to')
+      .equals(MANAGER);
     expect(await defaultLimit(manager)).equals(1_100_000n);
+  });
+
+  it('takes the estimate-based default when the gate is 0', async () => {
+    const node = new StubNode();
+    node.gate = { kind: 'value', value: 0n };
+    const { manager } = managerOver(node);
+    expect(await defaultLimit(manager)).equals(ESTIMATE + 350_000n);
   });
 
   it.each(ABSENT)(
@@ -1094,7 +1170,7 @@ describe.each(LIBRARIES)('PROCESS_EXIT_GAS_LIMIT read on %s', (_library, build) 
       node.gate = answer;
       const { manager, thrown } = managerOver(node);
 
-      const err = await rejection(() => prepareAt(manager, 900_000n));
+      const err = await rejection(() => prepareAt(manager, 850_000n));
       expect(thrown).include(err);
       expect(isMaticjsError(err)).equals(false);
       expect(ExitGasLimitTooLowError.has(err)).equals(false);
@@ -1107,8 +1183,8 @@ describe.each(LIBRARIES)('PROCESS_EXIT_GAS_LIMIT read on %s', (_library, build) 
       // Nothing is cached: the contract is asked again and its answer used.
       const gateReadsAfterFailure = node.gateReads.length;
       node.gate = { kind: 'value', value: 800_000n };
-      const next = await rejection(() => prepareAt(manager, 899_999n));
-      expect(ExitGasLimitTooLowError.find(next)?.info.minimum).equals(900_000n);
+      const next = await rejection(() => prepareAt(manager, 849_999n));
+      expect(ExitGasLimitTooLowError.find(next)?.info.minimum).equals(850_000n);
       expect(node.gateReads.length).greaterThan(gateReadsAfterFailure);
     }
   );
@@ -1123,7 +1199,7 @@ describe.each(LIBRARIES)('PROCESS_EXIT_GAS_LIMIT read on %s', (_library, build) 
 
     node.gate = { kind: 'value', value: GATE };
     const after = await rejection(() => prepareAt(manager, 329_999n));
-    expect(ExitGasLimitTooLowError.find(after)?.info.minimum).equals(900_000n);
+    expect(ExitGasLimitTooLowError.find(after)?.info.minimum).equals(850_000n);
     expect(await defaultLimit(manager)).equals(1_100_000n);
   });
 });

@@ -35,9 +35,9 @@ import { PlasmaProcessExitGasLimitABI } from './process-exit-gas-limit-abi.js';
  * a simulation also undercounts: it measures a run that already has enough
  * gas to reach the end, so the default limit is the estimate plus this
  * allowance for every exit in the queue. Where the contract has
- * `PROCESS_EXIT_GAS_LIMIT` the limit is the gate plus
- * {@link PROCESS_EXIT_FIRST_EXIT_GAS}, plus this allowance for every exit in
- * the queue after the first.
+ * `PROCESS_EXIT_GAS_LIMIT` the limit is the larger of that estimate formula
+ * and the gate plus {@link PROCESS_EXIT_FIRST_EXIT_GAS}, plus this allowance
+ * for every exit in the queue after the first.
  * @hidden
  */
 export const PROCESS_EXITS_GAS_PER_EXIT = 350_000n;
@@ -78,20 +78,20 @@ export const PRE_LOOP_GAS_ALLOWANCE = 30_000n;
  * that constant.
  *
  * The loop starts an exit only while `gasleft() > PROCESS_EXIT_GAS_LIMIT`,
- * and the transaction spends some gas before the first check (about 47,500
- * with one token, measured against the 800,000 gate), so the smallest limit
- * that pays an exit is the gate plus that spend. The allowance is 100,000, a
- * little above the measured spend: the floor can refuse a limit just above
- * the true minimum, but does not let through one in the gap that pays
- * nothing. It is a lower bound, not a sufficient limit.
+ * and the transaction spends some gas before the first check (about 52,000
+ * with one token, measured against the 800,000 gate, where the smallest limit
+ * that pays an exit is about 852,167). The allowance is 50,000, so the floor is
+ * the gate plus 50,000 (850,000 at an 800,000 gate), just below the
+ * smallest limit that pays and above the gate itself. It is a lower bound, not
+ * a sufficient limit.
  * @hidden
  */
-export const PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE = 100_000n;
+export const PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE = 50_000n;
 
 /**
- * Gas added to the contract's `PROCESS_EXIT_GAS_LIMIT` to form the default
- * `processExits` limit for the first queued exit when the contract declares
- * that constant. With the 800,000 gate it makes the 1,100,000 default of one
+ * Gas added to the contract's `PROCESS_EXIT_GAS_LIMIT` to form the gate-based
+ * default `processExits` limit for the first queued exit when the contract
+ * declares that constant. With the 800,000 gate it makes 1,100,000 for one
  * exit, and it moves with the contract when the gate does.
  * @hidden
  */
@@ -180,19 +180,21 @@ export class PlasmaWithdrawManager {
    * gas gate the deployed contract declares, and `queueSize` counts the
    * queued exits of all `tokens`:
    *
-   * - A contract that declares `PROCESS_EXIT_GAS_LIMIT` (the gate is
-   *   800,000 gas at first) starts an exit only while
+   * - A contract that declares `PROCESS_EXIT_GAS_LIMIT` (800,000 gas on
+   *   Ethereum) starts an exit only while
    *   `gasleft() > PROCESS_EXIT_GAS_LIMIT`. The limit is
-   *   `min(PROCESS_EXIT_GAS_LIMIT + 300_000n + (queueSize - 1n) * 350_000n, 16_000_000n)`,
-   *   so 1,100,000 for one exit at an 800,000 gate. The node's estimate is
-   *   not used: it is the cheap run that stops at the gate and pays nothing.
-   *   The node is still asked for one, so a call that would revert fails
-   *   before anything is sent.
+   *   `min(max(PROCESS_EXIT_GAS_LIMIT + 300_000n + (queueSize - 1n) * 350_000n, estimateGas + queueSize * 350_000n), 16_000_000n)`,
+   *   so 1,100,000 for one exit at an 800,000 gate. The gate-based term
+   *   carries the limit because the node's estimate is the cheap run that
+   *   stops at the gate and pays nothing; the estimate term keeps the limit
+   *   from falling too low when the gate is zero or small. The node is asked
+   *   for the estimate either way, so a call that would revert fails before
+   *   anything is sent.
    * - A contract without it (the deployment before the upgrade, which has
    *   only `ON_FINALIZE_GAS_LIMIT`) gets
    *   `min(estimateGas + queueSize * 350_000n, 16_000_000n)`, as before.
    *
-   * If the gate is so high (above 15,900,000) that the cap leaves the limit
+   * If the gate is so high (above 15,950,000) that the cap leaves the limit
    * below the floor, the call throws an `ExitError` caused by
    * `ExitGasLimitTooLowError` before anything is estimated or sent, the same
    * error an explicit limit that low gets.
@@ -205,20 +207,20 @@ export class PlasmaWithdrawManager {
    * **Gas floor.** A `gasLimit` you pass is used exactly as given, except
    * that one below the floor throws an `ExitError` caused by
    * `ExitGasLimitTooLowError` before anything is sent. The floor is
-   * `PROCESS_EXIT_GAS_LIMIT + 100_000n` where the contract declares that
-   * constant (900,000 at an 800,000 gate), and
+   * `PROCESS_EXIT_GAS_LIMIT + 50_000n` where the contract declares that
+   * constant (850,000 at an 800,000 gate), and
    * `ON_FINALIZE_GAS_LIMIT + 30_000n` where it does not. The contract's loop
    * runs only while `gasleft()` is above its gate, so a limit that does not get
    * the loop started completes successfully and processes nothing.
    *
-   * The floor is a conservative bound, not the exact least limit that pays.
-   * Where the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits a little
-   * above the smallest limit measured to pay one exit, so a limit just below
-   * the floor can still pay an exit; the SDK refuses it all the same, because
-   * which limits pay depends on the call and the SDK cannot tell. A limit at
-   * or above the floor is accepted and can still complete as a silent no-op,
-   * more so with several tokens, because each empty token named ahead of the queue
-   * holding the exit raises the minimum. The SDK's default limit is the safe
+   * The floor is a lower bound, not a sufficient limit. Where the contract
+   * declares `PROCESS_EXIT_GAS_LIMIT` it sits just below the smallest limit
+   * measured to pay one exit (about 852,167 at an 800,000 gate), so a limit
+   * that pays is never refused. A limit between the floor and about 852,000
+   * is accepted and can complete without processing anything, and so can a
+   * higher one, more so with several tokens,
+   * because each empty token named ahead of the queue holding the exit raises
+   * the minimum. The SDK's default limit is the safe
    * value. A caller who passes the raw `eth_estimateGas` value gets a no-op:
    * the estimate is the gas the run used, not the `gasleft()` the loop needs
    * at its start. `getWithdrawStatus` is the proof that an exit completed; a
@@ -287,7 +289,7 @@ export class PlasmaWithdrawManager {
   /**
    * The gas limit {@link processExits} sends when `options.gasLimit` is
    * omitted, where `queueSize` counts the queued exits of all `tokens`:
-   * `min(PROCESS_EXIT_GAS_LIMIT + 300_000n + (queueSize - 1n) * 350_000n, 16_000_000n)`
+   * `min(max(PROCESS_EXIT_GAS_LIMIT + 300_000n + (queueSize - 1n) * 350_000n, estimateGas + queueSize * 350_000n), 16_000_000n)`
    * for a contract that declares `PROCESS_EXIT_GAS_LIMIT` (1,100,000 for one
    * exit at the 800,000 gate), and
    * `min(estimateGas + queueSize * 350_000n, 16_000_000n)` for one that does
@@ -364,7 +366,7 @@ export class PlasmaWithdrawManager {
     const gate = await this.readProcessExitGasLimit();
     if (gate !== undefined) {
       // The automatic cap can sit below this gate's own floor (a gate above
-      // 15,900,000): the limit the SDK would send is then one it refuses when
+      // 15,950,000): the limit the SDK would send is then one it refuses when
       // a caller passes it. Refuse it the same way, from the gate already
       // read, before anything is estimated or sent.
       const minimum = gate + PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE;
@@ -376,12 +378,16 @@ export class PlasmaWithdrawManager {
       }
     }
     // Always asked, so a call that would revert fails before anything is sent.
-    // Only a contract without `PROCESS_EXIT_GAS_LIMIT` sizes the limit from it.
     const estimate = await this.caller.estimateGas(call, options);
-    const sized =
+    const estimateBased = estimate + queueSize * PROCESS_EXITS_GAS_PER_EXIT;
+    // The estimate is the cheap run that stops at the gate, so the gate-based
+    // value carries the limit; the estimate term keeps a zero or small gate
+    // from leaving the default too low.
+    const gateBased =
       gate !== undefined
         ? gate + PROCESS_EXIT_FIRST_EXIT_GAS + (queueSize - 1n) * PROCESS_EXITS_GAS_PER_EXIT
-        : estimate + queueSize * PROCESS_EXITS_GAS_PER_EXIT;
+        : 0n;
+    const sized = gateBased > estimateBased ? gateBased : estimateBased;
     return sized < MAX_PROCESS_EXITS_GAS_LIMIT ? sized : MAX_PROCESS_EXITS_GAS_LIMIT;
   }
 
