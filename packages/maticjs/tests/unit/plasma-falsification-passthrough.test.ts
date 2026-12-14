@@ -71,6 +71,8 @@ const toQuantity = (v: bigint | number): string => `0x${v.toString(16)}`;
 const word = (v: Hex | bigint): Hex =>
   encodeAbiParameters([typeof v === 'bigint' ? { type: 'uint256' } : { type: 'address' }], [v]);
 
+const PROCESS_EXIT_GAS_LIMIT = toFunctionSelector('function PROCESS_EXIT_GAS_LIMIT()');
+
 const READS: Record<string, Hex> = {
   [toFunctionSelector('function exitsQueues(address)')]: word(QUEUE),
   [toFunctionSelector('function currentSize()')]: word(1n)
@@ -156,6 +158,8 @@ class Chain {
           typeof call === 'object' && call !== null ? Reflect.get(call, 'data') : undefined;
         const answer = typeof data === 'string' ? READS[data.slice(0, 10)] : undefined;
         if (answer !== undefined) return answer;
+        // The deployment before the upgrade answers an unknown getter with empty data.
+        if (typeof data === 'string' && data.startsWith(PROCESS_EXIT_GAS_LIMIT)) return '0x';
         throw failure({ code: -32601, message: `stub chain: unscripted eth_call ${String(data)}` });
       }
       case 'eth_sendRawTransaction':

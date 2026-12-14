@@ -679,7 +679,7 @@ export class PlasmaERC20 {
    * loop needs more than that at its start and stops silently, without
    * reverting, when it has less, so a transaction sized by the estimate alone
    * succeeds and processes nothing.
-   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` is checked against the least the contract's exit loop needs and is not part of the transaction returned; `from` and the other fields are ignored.
+   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` below the least limit the SDK accepts is refused, and it is not part of the transaction returned; `from` and the other fields are ignored.
    * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
    */
   async prepareCompleteWithdraw(options: ContractCallerOptions = {}): Promise<PreparedTx> {
@@ -706,14 +706,18 @@ export class PlasmaERC20 {
    * Returns the gas limit to set on a completeWithdraw transaction that you send yourself.
    *
    * It is the limit {@link completeWithdraw} uses when you pass no `gasLimit`:
-   * 1,100,000 plus 350,000 for each exit in this token's queue after the
-   * first, and never more than 16,000,000. Use it as the gas limit of a
+   * when the contract declares `PROCESS_EXIT_GAS_LIMIT`, that value plus
+   * 300,000, plus 350,000 gas for each exit in this token's queue after the
+   * first (1,100,000 for one exit at an 800,000 gate); when it does not, the
+   * node's estimate plus 350,000 gas for every exit in the queue. Never more
+   * than 16,000,000. Use it as the gas limit of a
    * transaction you send from {@link prepareCompleteWithdraw}. A POL handle
    * reads the MATIC queue, as `completeWithdraw` does.
    *
    * **The sender MUST set at least this value.** The contract pays out exits
    * one after another and stops, without reverting, once the gas left falls
-   * to a threshold the contract sets (800,000 gas after the Glamsterdam upgrade). A wallet's own estimate is the gas the run used,
+   * to a threshold the contract sets (`PROCESS_EXIT_GAS_LIMIT`, or
+   * `ON_FINALIZE_GAS_LIMIT`, 300,000 gas, on a contract without it). A wallet's own estimate is the gas the run used,
    * not the gas left the loop needs when it starts, so a transaction sized by
    * that estimate alone succeeds and processes nothing.
    *

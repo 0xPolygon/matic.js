@@ -2104,9 +2104,15 @@ export class ExitQueueEmptyError extends VError {
  * Cause: none.
  *
  * The withdraw manager stops processing without reverting when gas runs low,
- * so a lower limit would succeed on chain and process nothing. A limit at or
- * above `info.minimum` is sent as given and can still process nothing: read
- * `getWithdrawStatus` to learn whether the exit completed. It is raised by
+ * so a limit that does not get its exit loop started succeeds on chain and
+ * processes nothing. `info.minimum` is a conservative floor, not the exact
+ * least limit that pays: a limit a little below it can still pay an exit, and
+ * is refused anyway, because the library cannot tell which limits do. A limit
+ * at or above `info.minimum` is sent as given and can still process nothing:
+ * read `getWithdrawStatus` to learn whether the exit completed. When you
+ * pass no `gasLimit` and the contract's gas gate is so high that the
+ * automatic cap (16,000,000) falls below `info.minimum`, it is raised with
+ * that cap as `info.gasLimit`, and nothing is sent. It is raised by
  * `completeWithdraw`, `processExits` and their prepare forms.
  * @group Errors
  * @category Condition errors

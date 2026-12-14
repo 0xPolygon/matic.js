@@ -71,6 +71,7 @@ const word = (v: Hex | bigint): Hex =>
 
 const EXITS_QUEUES = toFunctionSelector('function exitsQueues(address)');
 const CURRENT_SIZE = toFunctionSelector('function currentSize()');
+const PROCESS_EXIT_GAS_LIMIT = toFunctionSelector('function PROCESS_EXIT_GAS_LIMIT()');
 
 const block = (number: bigint): Record<string, unknown> => ({
   hash: BLOCK_HASH,
@@ -129,6 +130,8 @@ class Chain {
           typeof call === 'object' && call !== null ? Reflect.get(call, 'data') : undefined;
         if (typeof data === 'string' && data.startsWith(EXITS_QUEUES)) return word(QUEUE);
         if (typeof data === 'string' && data.startsWith(CURRENT_SIZE)) return word(1n);
+        // The deployment before the upgrade answers an unknown getter with empty data.
+        if (typeof data === 'string' && data.startsWith(PROCESS_EXIT_GAS_LIMIT)) return '0x';
         throw new Error(`stub chain: unscripted eth_call ${String(data)}`);
       }
       case 'eth_sendRawTransaction': {

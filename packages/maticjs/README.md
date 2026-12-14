@@ -542,18 +542,22 @@ never read.
 > processed.**
 >
 > - **The contract can stop without reverting.** `WithdrawManager` pays exits in a
->   loop that starts an exit only while the transaction has more than 800,000 gas
->   left (after the Glamsterdam upgrade), and that stops at the first exit that is not
+>   loop that runs only while the transaction has more gas left than its gas gate
+>   (`PROCESS_EXIT_GAS_LIMIT` on an upgraded contract, `ON_FINALIZE_GAS_LIMIT` on
+>   one that has only that), and that stops at the first exit that is not
 >   yet due. Either way the transaction succeeds and your exit stays queued. After
 >   the receipt, call `getWithdrawStatus` and look for `{ exited: true }`.
-> - **Default gas.** Without `options.gasLimit`, the SDK sets the limit to
->   `PROCESS_EXITS_BASE_GAS` (1,100,000 gas) plus `PROCESS_EXITS_GAS_PER_EXIT`
->   (350,000 gas) for every exit in the queue after the first, capped at
->   `MAX_PROCESS_EXITS_GAS_LIMIT` (16,000,000 gas), which keeps the transaction
->   under Ethereum's per-transaction gas cap. The node's estimate is not used:
->   it is the cheap run that stops at the 800,000 gate and pays nothing. These
->   constants are exported from `@polygonlabs/maticjs/plasma`, as are
->   `PROCESS_EXIT_GAS_LIMIT` and `PRE_LOOP_GAS_ALLOWANCE` (see "Your own `gasLimit`" below). A long queue is paid out over
+> - **Default gas.** Without `options.gasLimit`, the SDK reads the gas gate the
+>   contract declares. When the contract has `PROCESS_EXIT_GAS_LIMIT`, the limit is
+>   that value plus 300,000, plus `PROCESS_EXITS_GAS_PER_EXIT` (350,000 gas) for
+>   every exit in the queue after the first, so 1,100,000 for one exit at an
+>   800,000 gate. The node's estimate is not used there: it is the cheap run that
+>   stops at the gate and pays nothing. When the contract does not have it, the
+>   limit is the node's estimate plus `PROCESS_EXITS_GAS_PER_EXIT` for every exit in
+>   the queue. Either way it is capped at `MAX_PROCESS_EXITS_GAS_LIMIT` (16,000,000
+>   gas), which keeps the transaction under Ethereum's per-transaction gas cap. Both
+>   constants are exported from `@polygonlabs/maticjs/plasma`, as is
+>   `PRE_LOOP_GAS_ALLOWANCE` (see "Your own `gasLimit`" below). A long queue is paid out over
 >   several calls, because each call handles as many exits as its gas allows. A
 >   long queue also drives the default limit up toward that 16,000,000 cap, and
 >   the sending wallet must hold native balance for the full limit × `maxFeePerGas`
@@ -568,14 +572,19 @@ never read.
 >   `options.from` or the adapter's signer, so pass `{ from }` when the adapter has
 >   neither, and they reject with `ExitQueueEmptyError` when nothing is queued.
 > - **Your own `gasLimit`.** A limit you pass is used exactly as given, with one
->   exception: a limit too low for the contract's loop to start (below the floor,
->   `PROCESS_EXIT_GAS_LIMIT`, 800,000, plus `PRE_LOOP_GAS_ALLOWANCE`, 100,000
->   gas for the call's own overhead, so 900,000) would succeed and process nothing, so the SDK
->   refuses it with `ExitGasLimitTooLowError` before anything is sent.
->   `info.minimum` on that error is the floor. The floor sits a little above the
->   smallest limit measured to pay one exit (about 847,500), so it can also refuse
->   a limit just above that minimum, and a limit at or above it can still complete
->   without processing anything when you name several tokens.
+>   exception: a limit below the floor is refused with `ExitGasLimitTooLowError`
+>   before anything is sent, because it may not get the contract's loop started,
+>   and then the call succeeds and pays nothing. The floor is the contract's `PROCESS_EXIT_GAS_LIMIT` plus
+>   100,000 gas for the call's own overhead (900,000 at an 800,000 gate), or, on a
+>   contract without it, its `ON_FINALIZE_GAS_LIMIT` reserve plus
+>   `PRE_LOOP_GAS_ALLOWANCE` (30,000 gas).
+>   `info.minimum` on that error is the floor. Read it rather
+>   than hardcoding a number, because it follows the contract. The floor is
+>   conservative: where the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits a
+>   little above the smallest limit measured to pay one exit (about 847,500 at an
+>   800,000 gate), so a limit just under the floor can still pay an exit and is
+>   refused anyway. A limit at or above the floor can still complete without
+>   processing anything, more so when you name several tokens.
 >   Passing the raw `eth_estimateGas` value always does, because the estimate is
 >   the gas the run used, not the gas the loop needs left at its start. Leave
 >   `gasLimit` unset unless you must set it; the SDK's default is the safe value.

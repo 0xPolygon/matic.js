@@ -27,6 +27,7 @@ import {
   AllowedOnChildError,
   AllowedOnRootError,
   ChildBurnValueNotAllowedError,
+  ExitGasLimitTooLowError,
   NativeBurnValueMismatchError,
   ProofApiNotSetError
 } from '../../src/errors.ts';
@@ -73,6 +74,11 @@ class RecordingChain implements Adapter {
   /** token (lowercase) -> its exit queue contract. */
   readonly queues = new Map<string, Hex>();
   queueSize = 0n;
+  /**
+   * The contract's `PROCESS_EXIT_GAS_LIMIT`. Left undefined it models the
+   * deployment before the upgrade, which answers that read with empty data.
+   */
+  processExitGate: bigint | undefined;
 
   getChainId(): Promise<number> {
     return Promise.resolve(1);
@@ -85,6 +91,12 @@ class RecordingChain implements Adapter {
         return Promise.resolve(this.queues.get(String(first).toLowerCase()) ?? ZERO);
       case 'currentSize':
         return Promise.resolve(this.queueSize);
+      case 'PROCESS_EXIT_GAS_LIMIT':
+        return this.processExitGate === undefined
+          ? Promise.reject(
+              Object.assign(new Error('0x'), { name: 'ContractFunctionZeroDataError' })
+            )
+          : Promise.resolve(this.processExitGate);
       case 'ON_FINALIZE_GAS_LIMIT':
         return Promise.resolve(300_000n);
       case 'getLastChildBlock':
@@ -282,6 +294,44 @@ describe('PlasmaERC20.completeWithdraw queue', () => {
     const { plasma, parent } = await queued();
     await plasma.parent.erc20(POL_LOWER).completeWithdraw();
     expect(parent.writes[0]).property('args').deep.equals([MATIC]);
+  });
+});
+
+describe('PlasmaERC20 gas for completeWithdraw', () => {
+  const queued = async ({ gate }: { gate: bigint | undefined }) => {
+    const f = await fixture();
+    f.parent.queues.set(MATIC.toLowerCase(), QUEUE);
+    f.parent.queueSize = 2n;
+    f.parent.processExitGate = gate;
+    return f;
+  };
+
+  it('keeps the estimate-based limit and floor before the upgrade, on send, prepare and the getter', async () => {
+    const { plasma, parent } = await queued({ gate: undefined });
+    const token = plasma.parent.erc20(POL);
+    const expected = ESTIMATE + 2n * 350_000n;
+    expect(await token.getCompleteWithdrawGasLimit()).equals(expected);
+    await token.completeWithdraw();
+    expect(parent.writes[0]).property('gasLimit').equals(expected);
+    const low = await rejection(() => token.completeWithdraw({ gasLimit: 329_999n }));
+    expect(ExitGasLimitTooLowError.find(low)?.info.minimum).equals(330_000n);
+    const lowPrepare = await rejection(() => token.prepareCompleteWithdraw({ gasLimit: 329_999n }));
+    expect(ExitGasLimitTooLowError.find(lowPrepare)?.info.minimum).equals(330_000n);
+  });
+
+  it('follows PROCESS_EXIT_GAS_LIMIT once the contract has it, on send, prepare and the getter', async () => {
+    const { plasma, parent } = await queued({ gate: 800_000n });
+    const token = plasma.parent.erc20(POL);
+    const expected = 1_100_000n + 350_000n;
+    expect(await token.getCompleteWithdrawGasLimit()).equals(expected);
+    await token.completeWithdraw();
+    expect(parent.writes[0]).property('gasLimit').equals(expected);
+    const low = await rejection(() => token.completeWithdraw({ gasLimit: 899_999n }));
+    expect(ExitGasLimitTooLowError.find(low)?.info.minimum).equals(900_000n);
+    const lowPrepare = await rejection(() => token.prepareCompleteWithdraw({ gasLimit: 899_999n }));
+    expect(ExitGasLimitTooLowError.find(lowPrepare)?.info.minimum).equals(900_000n);
+    await token.completeWithdraw({ gasLimit: 900_000n });
+    expect(parent.writes[1]).property('gasLimit').equals(900_000n);
   });
 });
 
