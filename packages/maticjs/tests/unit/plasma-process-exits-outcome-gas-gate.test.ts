@@ -39,8 +39,7 @@ const logs: ReceiptLog[] = raw.logs.map((log) => ({
   logIndex: Number(log.logIndex)
 }));
 
-const reached = {
-  gasGate: 'reached',
+const stopped = {
   stops: [
     {
       token: '0x7d1afa7b718fb893db30a3abc0cfc608aacfebb0',
@@ -57,23 +56,16 @@ describe('readProcessExitsOutcome on a receipt that stopped at the gas gate', ()
     expect(raw.to.toLowerCase()).not.equal(WITHDRAW_MANAGER.toLowerCase());
   });
 
-  it('answers reached with the stop whether or not the contract is known to emit the event', () => {
-    for (const emitsGasGateEvent of [false, true]) {
-      expect(
-        readProcessExitsOutcome({
-          receipt: { logs },
-          withdrawManager: WITHDRAW_MANAGER,
-          emitsGasGateEvent
-        }),
-        String(emitsGasGateEvent)
-      ).deep.equal(reached);
-    }
+  it('lists the stop and nothing processed', () => {
+    expect(
+      readProcessExitsOutcome({ receipt: { logs }, withdrawManager: WITHDRAW_MANAGER })
+    ).deep.equal(stopped);
   });
 
   it('reads the whole wrapper receipt by the emitter of its logs, not by its target', () => {
     const receipt = { to: raw.to, status: raw.status, logs };
     expect(readProcessExitsOutcome({ receipt, withdrawManager: WITHDRAW_MANAGER })).deep.equal(
-      reached
+      stopped
     );
   });
 });

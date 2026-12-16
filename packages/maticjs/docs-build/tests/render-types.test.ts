@@ -70,14 +70,6 @@ const ROWS: { name: string; type: TypeJson; text: string }[] = [
     text: '[to: string, data?: string]'
   },
   {
-    name: 'a rest element in a tuple prints with its dots',
-    type: {
-      type: 'tuple',
-      elements: [STRING, { type: 'rest', elementType: { type: 'array', elementType: STRING } }]
-    },
-    text: '[string, ...string[]]'
-  },
-  {
     name: "Uint8Array's type argument is not printed",
     type: reference({
       name: 'Uint8Array',

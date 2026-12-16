@@ -493,7 +493,7 @@ export class PlasmaClient {
   /**
    * Sends one Ethereum transaction that processes the exit queues of several tokens.
    *
-   * Every exit in those queues whose waiting period has ended is paid out,
+   * Every exit in those queues whose waiting period has ended is processed,
    * yours and other people's. This is the last step of a withdrawal; for one
    * token, `completeWithdraw` on its Ethereum handle does the same. Name the
    * token each exit was queued under: for a Polygon native-token burn that is
@@ -516,10 +516,10 @@ export class PlasmaClient {
    *
    * A mined `processExits` that succeeds can still have left due exits in the
    * queue: the contract's loop stops when too little gas is left. `confirmed()`
-   * resolves with the receipt and `exits`, which lists the exits the
-   * transaction processed and says whether the loop stopped for gas
-   * (`exits.gasGate`: `'reached'`, `'not-reached'` or `'unknown'`). It is
-   * `'unknown'` on a contract that does not report the stop; read
+   * resolves with the receipt and `exits`, which lists what the withdraw
+   * manager logged: the exits it processed (`exits.processed`) and the gas stops
+   * it reported (`exits.stops`). An empty `exits.stops` means no stop was logged,
+   * and the Ethereum mainnet contract logs none until it is upgraded; read
    * `getWithdrawStatus`. Processed is not paid: the contract records an exit as
    * processed even when its payout failed. For a receipt you did not send, use
    * {@link readProcessExitsOutcome}.

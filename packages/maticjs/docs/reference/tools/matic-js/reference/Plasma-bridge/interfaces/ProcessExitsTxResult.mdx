@@ -23,7 +23,7 @@ It is a `TxResult` whose `confirmed()` resolves with a [ProcessExitsReceipt](/to
 ### confirmed()
 
 Waits for the transaction to be mined and resolves with its receipt and
-`exits`, what it did to the exit queues. It rejects exactly as
+`exits`, what the withdraw manager logged. It rejects exactly as
 `TxResult.confirmed()` does and adds no rejection and no network call:
 `exits` is read from the receipt's logs. Calling it more than once is safe.
 

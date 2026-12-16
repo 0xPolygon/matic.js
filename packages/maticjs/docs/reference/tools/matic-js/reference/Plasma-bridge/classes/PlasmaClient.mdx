@@ -169,7 +169,7 @@ processExits(
 ): Promise<ProcessExitsTxResult>
 ```
 
-Every exit in those queues whose waiting period has ended is paid out,
+Every exit in those queues whose waiting period has ended is processed,
 yours and other people's. This is the last step of a withdrawal; for one
 token, `completeWithdraw` on its Ethereum handle does the same. Name the
 token each exit was queued under: for a Polygon native-token burn that is
@@ -192,10 +192,10 @@ library is rethrown unchanged.
 
 A mined `processExits` that succeeds can still have left due exits in the
 queue: the contract's loop stops when too little gas is left. `confirmed()`
-resolves with the receipt and `exits`, which lists the exits the
-transaction processed and says whether the loop stopped for gas
-(`exits.gasGate`: `'reached'`, `'not-reached'` or `'unknown'`). It is
-`'unknown'` on a contract that does not report the stop; read
+resolves with the receipt and `exits`, which lists what the withdraw
+manager logged: the exits it processed (`exits.processed`) and the gas stops
+it reported (`exits.stops`). An empty `exits.stops` means no stop was logged,
+and the Ethereum mainnet contract logs none until it is upgraded; read
 `getWithdrawStatus`. Processed is not paid: the contract records an exit as
 processed even when its payout failed. For a receipt you did not send, use
 [readProcessExitsOutcome](/tools/matic-js/reference/Plasma-bridge/functions/readProcessExitsOutcome).
@@ -237,8 +237,15 @@ const sent = await plasma.processExits({
 console.log('process exits sent:', sent.hash);
 const { exits } = await sent.confirmed();
 // A successful transaction can leave due exits queued when it runs short of gas.
-// 'reached' says it stopped there; 'unknown' says this contract does not report it.
-console.log('stopped for gas:', exits.gasGate, '; exits processed:', exits.processed.length);
+// A stop is logged only by an upgraded contract; read getWithdrawStatus either way.
+if (exits.stops.length > 0) {
+  console.log(
+    'stopped for gas; first exits left:',
+    exits.stops.map((stop) => stop.exitId)
+  );
+} else {
+  console.log('no gas stop logged; exits processed:', exits.processed.length);
+}
 ```
 
 This example sends its transactions every time it is run and keeps no record of them. If a wait ends before the transaction is mined (with viem, `confirmed()` gives up after three minutes), the transaction may still be mined: do not send it again, and look it up by its hash, which the example prints as soon as the transaction is sent. Where a later call takes a transaction hash, pass `transactionHash` of the receipt, not `hash` of the result. [Send safely](/tools/matic-js/start/send-safely) shows how to record what was sent, so that running a program again cannot send a transaction twice.

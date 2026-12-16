@@ -184,8 +184,9 @@ export class PlasmaWithdrawManager {
    * gas gate the deployed contract declares, and `queueSize` counts the
    * queued exits of all `tokens`:
    *
-   * - A contract that declares `PROCESS_EXIT_GAS_LIMIT` (800,000 gas on
-   *   Ethereum) starts an exit only while
+   * - A contract that declares `PROCESS_EXIT_GAS_LIMIT` (the upgraded
+   *   implementation answers 800,000; the Ethereum mainnet proxy does not use
+   *   it yet) starts an exit only while
    *   `gasleft() > PROCESS_EXIT_GAS_LIMIT`. The limit is
    *   `min(max(PROCESS_EXIT_GAS_LIMIT + 300_000n + (queueSize - 1n) * 350_000n, estimateGas + queueSize * 350_000n), 16_000_000n)`,
    *   so 1,100,000 for one exit at an 800,000 gate. The gate-based term
@@ -243,11 +244,9 @@ export class PlasmaWithdrawManager {
    * {@link PlasmaWithdrawManager.getProcessExitsGasLimit}.
    *
    * **Outcome.** `confirmed()` resolves with the receipt plus `exits`, what the
-   * transaction did to the exit queues (see {@link ProcessExitsOutcome}). It
-   * adds no network call: `exits` comes from the receipt's logs and from the
-   * gate read this call already makes before sending, which tells it whether
-   * the contract emits the gas-gate event. On a contract without that event
-   * `exits.gasGate` is `'unknown'` unless the logs show a stop.
+   * withdraw manager's logs in the receipt show (see {@link ProcessExitsOutcome}).
+   * It adds no network call and reads nothing before sending beyond the
+   * reads described above.
    */
   async processExits(
     { tokens }: { tokens: readonly Hex[] },
@@ -259,21 +258,13 @@ export class PlasmaWithdrawManager {
       run: async () => {
         const call = callFor(tokens);
         const queueSize = await this.requireQueuedExits(tokens);
-        // The one gate read of this call, whichever way the limit is chosen;
-        // it also tells `exits` whether the contract emits the gate event.
-        const gate = await this.readProcessExitGasLimit();
-        if (options.gasLimit !== undefined) {
-          await this.requireGasFloor({ gasLimit: options.gasLimit, gate });
-        }
+        await this.requireGasFloor(options.gasLimit);
         const gasLimit =
-          options.gasLimit ?? (await this.defaultGasLimit({ call, options, queueSize, gate }));
+          options.gasLimit ?? (await this.defaultGasLimit({ call, options, queueSize }));
+        // Resolved before sending so that a failure here cannot follow a sent transaction.
         const withdrawManager = await this.getWithdrawManagerAddress();
         const result = await this.caller.write(call, { ...options, gasLimit });
-        return withProcessExitsOutcome({
-          result,
-          withdrawManager,
-          emitsGasGateEvent: gate !== undefined
-        });
+        return withProcessExitsOutcome({ result, withdrawManager });
       }
     });
   }
@@ -302,10 +293,7 @@ export class PlasmaWithdrawManager {
       run: async () => {
         const call = callFor(tokens);
         await this.requireQueuedExits(tokens);
-        if (options.gasLimit !== undefined) {
-          const gate = await this.readProcessExitGasLimit();
-          await this.requireGasFloor({ gasLimit: options.gasLimit, gate });
-        }
+        await this.requireGasFloor(options.gasLimit);
         return this.caller.prepareWrite(call, options);
       }
     });
@@ -344,8 +332,7 @@ export class PlasmaWithdrawManager {
       run: async () => {
         const call = callFor(tokens);
         const queueSize = await this.requireQueuedExits(tokens);
-        const gate = await this.readProcessExitGasLimit();
-        return this.defaultGasLimit({ call, options, queueSize, gate });
+        return this.defaultGasLimit({ call, options, queueSize });
       }
     });
   }
@@ -365,13 +352,9 @@ export class PlasmaWithdrawManager {
     return total;
   }
 
-  private async requireGasFloor({
-    gasLimit,
-    gate
-  }: {
-    gasLimit: bigint;
-    gate: bigint | undefined;
-  }): Promise<void> {
+  private async requireGasFloor(gasLimit: bigint | undefined): Promise<void> {
+    if (gasLimit === undefined) return;
+    const gate = await this.readProcessExitGasLimit();
     const minimum =
       gate !== undefined
         ? gate + PROCESS_EXIT_PRE_LOOP_GAS_ALLOWANCE
@@ -387,14 +370,13 @@ export class PlasmaWithdrawManager {
   private async defaultGasLimit({
     call,
     options,
-    queueSize,
-    gate
+    queueSize
   }: {
     call: Call;
     options: ContractCallerOptions;
     queueSize: bigint;
-    gate: bigint | undefined;
   }): Promise<bigint> {
+    const gate = await this.readProcessExitGasLimit();
     if (gate !== undefined) {
       // The automatic cap can sit below this gate's own floor (a gate above
       // 15,950,000): the limit the SDK would send is then one it refuses when

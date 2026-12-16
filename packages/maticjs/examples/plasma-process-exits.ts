@@ -32,5 +32,12 @@ const sent = await plasma.processExits({
 console.log('process exits sent:', sent.hash);
 const { exits } = await sent.confirmed();
 // A successful transaction can leave due exits queued when it runs short of gas.
-// 'reached' says it stopped there; 'unknown' says this contract does not report it.
-console.log('stopped for gas:', exits.gasGate, '; exits processed:', exits.processed.length);
+// A stop is logged only by an upgraded contract; read getWithdrawStatus either way.
+if (exits.stops.length > 0) {
+  console.log(
+    'stopped for gas; first exits left:',
+    exits.stops.map((stop) => stop.exitId)
+  );
+} else {
+  console.log('no gas stop logged; exits processed:', exits.processed.length);
+}

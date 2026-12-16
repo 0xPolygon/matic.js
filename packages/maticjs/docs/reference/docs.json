@@ -119,7 +119,7 @@
          {
           "group": "Bridge status",
           "pages": [
-           "tools/matic-js/reference/Plasma-bridge/types/ProcessExitsOutcome",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/ProcessExitsOutcome",
            "tools/matic-js/reference/Plasma-bridge/interfaces/ProcessedExit",
            "tools/matic-js/reference/Plasma-bridge/interfaces/GasGateStop",
            "tools/matic-js/reference/Plasma-bridge/functions/readProcessExitsOutcome"

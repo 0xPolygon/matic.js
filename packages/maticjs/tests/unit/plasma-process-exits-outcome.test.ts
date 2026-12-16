@@ -33,7 +33,7 @@ import {
 import { recordingAdapter } from './library-errors.ts';
 
 /**
- * What a `processExits` transaction did, read from its receipt logs.
+ * What the withdraw manager logged in a `processExits` transaction, read from its receipt.
  *
  * The decoder is checked against logs built from the event fragments with
  * viem, so a wrong topic or a wrong word is the test's failure, not a copy of
@@ -134,19 +134,12 @@ describe('the event topics', () => {
 describe('readProcessExitsOutcome', () => {
   const read = (
     logs: ReadonlyArray<Omit<ReceiptLog, 'logIndex'>>,
-    emitsGasGateEvent?: boolean,
     withdrawManager: Hex = MANAGER
-  ) =>
-    readProcessExitsOutcome({
-      receipt: { logs: logsOf(logs) },
-      withdrawManager,
-      ...(emitsGasGateEvent !== undefined ? { emitsGasGateEvent } : {})
-    });
+  ) => readProcessExitsOutcome({ receipt: { logs: logsOf(logs) }, withdrawManager });
 
   it('decodes each Withdraw and gate log from its own topics and data words', () => {
-    const outcome = read([W1, STOP_A, W2], true);
+    const outcome = read([W1, STOP_A, W2]);
     expect(outcome).deep.equals({
-      gasGate: 'reached',
       stops: [{ token: TOKEN, exitId: 13n, gasLeft: 790_000n }],
       processed: [
         { exitId: 11n, exitor: EXITOR, token: TOKEN, amount: 500n },
@@ -155,29 +148,19 @@ describe('readProcessExitsOutcome', () => {
     });
   });
 
-  it('reports not-reached only when the contract is known to emit the event', () => {
-    expect(read([W1], true)).deep.equals({
-      gasGate: 'not-reached',
+  it('lists processed exits with no stop, and nothing for a receipt without manager logs', () => {
+    expect(read([W1])).deep.equals({
       stops: [],
       processed: [{ exitId: 11n, exitor: EXITOR, token: TOKEN, amount: 500n }]
     });
-    expect(read([W1]))
-      .property('gasGate')
-      .equals('unknown');
-    expect(read([W1], false))
-      .property('gasGate')
-      .equals('unknown');
-    expect(read([], true)).deep.equals({ gasGate: 'not-reached', stops: [], processed: [] });
+    expect(read([])).deep.equals({ stops: [], processed: [] });
   });
 
-  it('reports reached from the event whatever emitsGasGateEvent says, and with nothing processed', () => {
-    for (const flag of [undefined, false, true]) {
-      expect(read([STOP_A], flag)).deep.equals({
-        gasGate: 'reached',
-        stops: [{ token: TOKEN, exitId: 13n, gasLeft: 790_000n }],
-        processed: []
-      });
-    }
+  it('lists a stop with nothing processed', () => {
+    expect(read([STOP_A])).deep.equals({
+      stops: [{ token: TOKEN, exitId: 13n, gasLeft: 790_000n }],
+      processed: []
+    });
   });
 
   it('counts only logs the withdraw manager emitted, matched by emitter and topic, in any address case', () => {
@@ -193,22 +176,16 @@ describe('readProcessExitsOutcome', () => {
     const forgedStop = gasGateLog({ address: WRAPPER, token: TOKEN, exitId: 98n, gasLeft: 1n });
     const outcome = read(
       [forgedWithdraw, W1, STOP_A, forgedStop],
-      false,
       MANAGER.toUpperCase().replace('0X', '0x') as Hex
     );
-    expect(outcome.gasGate).equals('reached');
     expect(outcome.stops.map((stop) => stop.exitId)).deep.equals([13n]);
     expect(outcome.processed.map((exit) => exit.exitId)).deep.equals([11n]);
     // Look-alikes alone prove nothing.
-    expect(read([forgedWithdraw, forgedStop], true)).deep.equals({
-      gasGate: 'not-reached',
-      stops: [],
-      processed: []
-    });
+    expect(read([forgedWithdraw, forgedStop])).deep.equals({ stops: [], processed: [] });
   });
 
   it('aggregates several inner calls: one stop per call in log order, every Withdraw', () => {
-    const outcome = read([W1, STOP_A, W2, STOP_B], true);
+    const outcome = read([W1, STOP_A, W2, STOP_B]);
     expect(outcome.stops.map((stop) => [stop.token, stop.exitId])).deep.equals([
       [TOKEN, 13n],
       [TOKEN_B, 21n]
@@ -226,16 +203,17 @@ describe('readProcessExitsOutcome', () => {
     ['a gate log with short data', { ...STOP_A, data: SHORT as Hex }],
     ['a gate log with no data', { ...STOP_A, data: '0x' as Hex }],
     ['a Withdraw log with one topic too few', { ...W1, topics: W1.topics.slice(0, 3) }],
+    [
+      'a Withdraw log with one topic too many',
+      { ...W1, topics: [...W1.topics, W1.topics[1] ?? SHORT] }
+    ],
     ['a Withdraw log with short data', { ...W1, data: SHORT as Hex }],
     [
       'a Withdraw log with a topic that is not a word',
       { ...W1, topics: [W1.topics[0] ?? SHORT, '0xzz', SHORT, SHORT] as Hex[] }
     ]
-  ])('answers unknown with empty lists for %s, and never throws', (_name, malformed) => {
-    const logs = [W1, malformed, STOP_B];
-    for (const flag of [undefined, true]) {
-      expect(read(logs, flag)).deep.equals({ gasGate: 'unknown', stops: [], processed: [] });
-    }
+  ])('answers empty lists for %s, and never throws', (_name, malformed) => {
+    expect(read([W1, malformed, STOP_B])).deep.equals({ stops: [], processed: [] });
   });
 });
 
@@ -295,7 +273,7 @@ const block = (number: bigint): Record<string, unknown> => ({
 });
 
 interface Scenario {
-  /** `PROCESS_EXIT_GAS_LIMIT`: a number, or `'absent'` for the deployment before the upgrade. */
+  /** `PROCESS_EXIT_GAS_LIMIT`: a number, or `'absent'` for a deployment without the constant. */
   gate: bigint | 'absent';
   /** Logs of the mined transaction. */
   logs: ReadonlyArray<Omit<ReceiptLog, 'logIndex'>>;
@@ -343,7 +321,7 @@ class Chain {
         if (typeof data !== 'string') throw rpcError('stub chain: eth_call without data');
         if (data.startsWith(SELECTOR_PROCESS_EXIT_GAS_LIMIT)) {
           this.gateReads.push(this.gateReads.length);
-          // The deployment before the upgrade answers an unknown getter with empty data.
+          // A deployment without the constant answers an unknown getter with empty data.
           return this.scenario.gate === 'absent' ? '0x' : word(this.scenario.gate);
         }
         const answer = READS[data.slice(0, 10)];
@@ -503,13 +481,12 @@ describe.each(LIBRARIES)('processExits and completeWithdraw outcome on %s', (_li
       (e: unknown) => e
     );
 
-  it('answers unknown on a contract without the gate, and processed from the Withdraw logs', async () => {
+  it('lists processed from the Withdraw logs on a contract without the gate', async () => {
     const { plasma } = await setup({ gate: 'absent', logs: [W1, W2] });
     const sent = await plasma.processExits({ tokens: [TOKEN] });
     const receipt = await sent.confirmed();
     expect(receipt.status).equals('success');
     expect(receipt.exits).deep.equals({
-      gasGate: 'unknown',
       stops: [],
       processed: [
         { exitId: 11n, exitor: EXITOR, token: TOKEN, amount: 500n },
@@ -518,27 +495,26 @@ describe.each(LIBRARIES)('processExits and completeWithdraw outcome on %s', (_li
     });
   });
 
-  it('answers not-reached on a contract with the gate when no stop was logged', async () => {
+  it('lists no stop on a contract with the gate when none was logged', async () => {
     const { plasma } = await setup({ gate: GATE, logs: [W1] });
     const { exits } = await (await plasma.processExits({ tokens: [TOKEN] })).confirmed();
-    expect(exits).property('gasGate').equals('not-reached');
+    expect(exits.stops).deep.equals([]);
     expect(exits.processed.map((exit) => exit.exitId)).deep.equals([11n]);
   });
 
-  it('answers reached with the stop when the gate event is logged', async () => {
+  it('lists the stop when the gate event is logged', async () => {
     const { plasma } = await setup({ gate: GATE, logs: [W1, STOP_A] });
     const { exits } = await (await plasma.processExits({ tokens: [TOKEN] })).confirmed();
     expect(exits).deep.equals({
-      gasGate: 'reached',
       stops: [{ token: TOKEN, exitId: 13n, gasLeft: 790_000n }],
       processed: [{ exitId: 11n, exitor: EXITOR, token: TOKEN, amount: 500n }]
     });
   });
 
-  it('answers reached from the event even when the gate read found no gate', async () => {
+  it('lists the stop even when the gate read found no gate', async () => {
     const { plasma } = await setup({ gate: 'absent', logs: [STOP_A] });
     const { exits } = await (await plasma.processExits({ tokens: [TOKEN] })).confirmed();
-    expect(exits).property('gasGate').equals('reached');
+    expect(exits.stops.map((stop) => stop.exitId)).deep.equals([13n]);
   });
 
   it('reads the outcome of a batch of tokens with two stops, in log order', async () => {
@@ -564,14 +540,13 @@ describe.each(LIBRARIES)('processExits and completeWithdraw outcome on %s', (_li
     const malformed = { ...STOP_A, topics: STOP_A.topics.slice(0, 2) };
     const { plasma } = await setup({ gate: GATE, logs: [W1, malformed] });
     const { exits } = await (await plasma.processExits({ tokens: [TOKEN] })).confirmed();
-    expect(exits).deep.equals({ gasGate: 'unknown', stops: [], processed: [] });
+    expect(exits).deep.equals({ stops: [], processed: [] });
   });
 
   it('gives completeWithdraw the same outcome', async () => {
     const { plasma } = await setup({ gate: GATE, logs: [W2, STOP_A] });
     const sent = await plasma.parent.erc20(TOKEN).completeWithdraw();
     const { exits } = await sent.confirmed();
-    expect(exits).property('gasGate').equals('reached');
     expect(exits.stops.map((stop) => stop.exitId)).deep.equals([13n]);
     expect(exits.processed.map((exit) => exit.exitId)).deep.equals([12n]);
   });
@@ -590,7 +565,7 @@ describe.each(LIBRARIES)('processExits and completeWithdraw outcome on %s', (_li
     const sent = await plasma.processExits({ tokens: [TOKEN] }, { gasLimit: 2_000_000n });
     expect(parentChain.gateReads).lengthOf(1);
     const { exits } = await sent.confirmed();
-    expect(exits).property('gasGate').equals('reached');
+    expect(exits.stops.map((stop) => stop.exitId)).deep.equals([13n]);
   });
 
   it('resolves the same receipt object-for-object on every call', async () => {
@@ -638,8 +613,7 @@ describe('withProcessExitsOutcome', () => {
       calls: () => calls
     };
   };
-  const wrap = (result: TxResult) =>
-    withProcessExitsOutcome({ result, withdrawManager: MANAGER, emitsGasGateEvent: true });
+  const wrap = (result: TxResult) => withProcessExitsOutcome({ result, withdrawManager: MANAGER });
 
   it('keeps the hash, adds exits to the receipt, and asks the adapter once however often it is called', async () => {
     const adapter = scripted([RECEIPT]);
@@ -649,7 +623,7 @@ describe('withProcessExitsOutcome', () => {
     expect(wrapped.confirmed()).equals(first);
     const receipt = await first;
     expect(receipt).property('blockNumber').equals(100n);
-    expect(receipt.exits).property('gasGate').equals('not-reached');
+    expect(receipt.exits.processed.map((exit) => exit.exitId)).deep.equals([11n]);
     await wrapped.confirmed();
     expect(adapter.calls()).equals(1);
   });

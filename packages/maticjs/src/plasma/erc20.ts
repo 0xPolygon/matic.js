@@ -642,8 +642,8 @@ export class PlasmaERC20 {
    * Sends the Ethereum transaction that pays out queued exits for this token, the last step of a withdrawal.
    *
    * Call it once getWithdrawStatus reports `'ready-to-process'`. It processes
-   * this token's whole exit queue, paying out every exit whose waiting period
-   * has ended, yours included. A Polygon native-token burn queues under the
+   * this token's whole exit queue: every exit whose waiting period has ended,
+   * yours included. A Polygon native-token burn queues under the
    * MATIC token even though it pays out POL, so a handle for the POL token
    * processes the MATIC queue; any other token processes its own. Gas, and
    * the `ExitError` caused by `ExitQueueEmptyError` when nothing is queued,
@@ -651,12 +651,13 @@ export class PlasmaERC20 {
    *
    * A mined call that succeeds can still have left due exits in the queue,
    * yours included, when it ran short of gas. `confirmed()` resolves with the
-   * receipt and `exits`, which lists the exits the transaction processed and
-   * says whether the loop stopped for gas (`exits.gasGate`: `'reached'`,
-   * `'not-reached'` or `'unknown'`). It is `'unknown'` on a contract that does
-   * not report the stop. Read `getWithdrawStatus` to see whether your own exit
-   * was processed. Processed is not paid: the contract records an exit as
-   * processed even when its payout failed.
+   * receipt and `exits`, which lists what the withdraw manager logged: the exits
+   * it processed (`exits.processed`) and the gas stops it reported
+   * (`exits.stops`). An empty `exits.stops` means no stop was logged, and the
+   * Ethereum mainnet contract logs none until it is upgraded. Read
+   * `getWithdrawStatus` to see whether your own exit was processed. Processed is
+   * not paid: the contract records an exit as processed even when its payout
+   * failed.
    * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
    * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
    */

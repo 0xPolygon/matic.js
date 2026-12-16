@@ -1,7 +1,6 @@
 /**
- * What a `processExits` transaction did to the exit queues, read from its
- * receipt logs: which exits the withdraw manager processed and whether its
- * loop stopped at the gas gate before a due exit.
+ * What the withdraw manager logged in a `processExits` transaction: which exits
+ * it processed and which gas stops it reported.
  *
  * The topics are hard-coded and a unit test derives each from its event
  * fragment, so this module needs no hashing library at load time. The logs are
@@ -36,68 +35,64 @@ export interface ProcessedExit {
   readonly exitId: bigint;
   /** Lower-case address of the account the exit was started for. */
   readonly exitor: Hex;
-  /** Lower-case address of the root token. */
+  /** Lower-case address of the token the exit was queued under: the MATIC token for a native-token burn. */
   readonly token: Hex;
   /** Amount of the token, or the token id of an NFT. */
   readonly amount: bigint;
 }
 
 /**
- * A due exit the withdraw manager did not process because too little gas was
- * left to start it: it stays queued.
+ * A gas stop the withdraw manager logged: a due exit it left queued when that
+ * call returned, because too little gas was left to start it.
+ *
+ * It names the first exit left in its queue. Later exits in that queue are left
+ * too and are not listed.
  * @group Bridge status
  */
 export interface GasGateStop {
-  /** Lower-case address of the root token whose queue the loop stopped in. */
+  /** Lower-case address of the token the exit was queued under, whose queue the loop stopped in. */
   readonly token: Hex;
-  /** Id of the due exit that was not processed. */
+  /** Id of the first due exit left in that queue. */
   readonly exitId: bigint;
-  /** The gas the transaction had left when the loop stopped. */
+  /** The gas left inside the withdraw manager call when the loop stopped. */
   readonly gasLeft: bigint;
 }
 
 /**
- * What a `processExits` transaction did to the exit queues.
+ * What the withdraw manager's logs in a `processExits` receipt show, and nothing more.
  *
- * `gasGate` says whether the contract's loop stopped for lack of gas:
- *
- * - `'reached'`: the loop stopped before a due exit because too little gas was
- *   left. `stops` names each exit left in its queue; a transaction that calls
- *   `processExits` several times can stop more than once, one entry per stop in
- *   log order. This is not a failure: the transaction succeeded, and a further
- *   call processes the exits that remain.
- * - `'not-reached'`: the loop never stopped for gas, so every exit due in these
- *   queues at that block was processed. `stops` is empty.
- * - `'unknown'`: the contract reports nothing when it stops for gas (a
- *   deployment without `PROCESS_EXIT_GAS_LIMIT`), or the logs could not be read. `stops` is
- *   empty. Read `getWithdrawStatus`.
+ * `stops` lists the gas stops the contract logged, one entry per stop in log
+ * order; a transaction that calls `processExits` several times can stop more
+ * than once. Each entry names the first exit left in a queue that stopped; later
+ * exits in that queue are left too and are not listed. A stop is not a failure:
+ * the transaction succeeded, and a further call with enough gas, sized by
+ * `getProcessExitsGasLimit`, processes the exits that remain. An empty `stops`
+ * means no stop was logged. A contract that does not log gas stops, such as the
+ * Ethereum mainnet withdraw manager until it is upgraded, leaves `stops` empty
+ * when it runs short of gas too; read `getWithdrawStatus` there.
  *
  * `processed` lists the exits the logs show were processed, whoever started
- * them; it is empty when none was due. It says nothing about an exit that is
- * not listed, because the queue is shared: filter it by `exitor` or `exitId`
- * to find yours, and read `getWithdrawStatus` for the status of an exit.
- * Processed is not paid: the contract records an exit as processed even when
- * its payout failed.
+ * them. An empty `processed` does not mean no exit was due: a contract that does
+ * not log gas stops lists nothing when it runs short of gas too. It says nothing
+ * about an exit that is not listed, because the queue is shared and an account
+ * can have several exits: read `getWithdrawStatus` for the status of an exit.
+ * Processed is not paid: the contract records an exit as processed even when its
+ * payout failed.
  * @group Bridge status
  */
-export type ProcessExitsOutcome =
-  | {
-      readonly gasGate: 'reached';
-      readonly stops: readonly [GasGateStop, ...GasGateStop[]];
-      readonly processed: readonly ProcessedExit[];
-    }
-  | {
-      readonly gasGate: 'not-reached' | 'unknown';
-      readonly stops: readonly [];
-      readonly processed: readonly ProcessedExit[];
-    };
+export interface ProcessExitsOutcome {
+  /** The gas stops the contract logged; empty when none was logged. */
+  readonly stops: readonly GasGateStop[];
+  /** The exits the contract logged as processed. */
+  readonly processed: readonly ProcessedExit[];
+}
 
 /**
  * The receipt of a `processExits` or `completeWithdraw` transaction, with what the
- * transaction did to the exit queues in `exits`.
+ * withdraw manager logged in `exits`.
  *
  * It is the `Receipt` plus `exits`, a {@link ProcessExitsOutcome}: the exits the
- * transaction processed and whether it stopped at the gas gate.
+ * transaction processed and the gas stops it logged.
  * @group Transactions
  */
 export type ProcessExitsReceipt = Receipt & { readonly exits: ProcessExitsOutcome };
@@ -111,7 +106,7 @@ export type ProcessExitsReceipt = Receipt & { readonly exits: ProcessExitsOutcom
 export interface ProcessExitsTxResult extends TxResult {
   /**
    * Waits for the transaction to be mined and resolves with its receipt and
-   * `exits`, what it did to the exit queues. It rejects exactly as
+   * `exits`, what the withdraw manager logged. It rejects exactly as
    * `TxResult.confirmed()` does and adds no rejection and no network call:
    * `exits` is read from the receipt's logs. Calling it more than once is safe.
    */
@@ -123,7 +118,7 @@ const DATA = /^0x(?:[0-9a-fA-F]{2})*$/;
 /** One ABI word is 32 bytes: 64 hex characters after the `0x`. */
 const WORD_HEX_LENGTH = 64;
 
-const unreadable = (): ProcessExitsOutcome => ({ gasGate: 'unknown', stops: [], processed: [] });
+const unreadable = (): ProcessExitsOutcome => ({ stops: [], processed: [] });
 
 /** Data word 0 as a number, or `undefined` when the data is not hex or holds no full word. */
 const firstWord = (data: string): bigint | undefined =>
@@ -132,7 +127,7 @@ const firstWord = (data: string): bigint | undefined =>
     : undefined;
 
 /**
- * Reads what a `processExits` transaction did to the exit queues from its receipt.
+ * Reads what the withdraw manager logged in a `processExits` receipt.
  *
  * Use it for a receipt the SDK did not send: a wrapper contract that calls
  * the withdraw manager, or a transaction you sent from `prepareProcessExits`.
@@ -145,29 +140,23 @@ const firstWord = (data: string): bigint | undefined =>
  * calls the withdraw manager several times aggregates: `processed` holds every
  * `Withdraw` log from it and `stops` one entry per stop, in log order.
  *
- * `gasGate` is `'reached'` whenever a `ProcessExitsGasLimitReached` log from the
- * withdraw manager is present, whatever `emitsGasGateEvent` says. Otherwise it
- * is `'not-reached'` only when you pass `emitsGasGateEvent: true`, which you may
- * do only when the contract is known to emit that event (it declares
- * `PROCESS_EXIT_GAS_LIMIT`), and `'unknown'` when you pass `false` or nothing:
- * a contract without that constant stops silently, and the SDK never reports
- * `'not-reached'` on a guess.
+ * Every value is what the logs show and nothing more. A receipt with no
+ * withdraw manager log gives `{ stops: [], processed: [] }`, whatever the
+ * transaction did.
  *
  * It never throws. A log from the withdraw manager with either topic whose
  * shape does not match (the wrong number of topics, short data) makes the
- * whole outcome `{ gasGate: 'unknown', stops: [], processed: [] }`.
- * @param params - The `receipt` (only its `logs` are read), the `withdrawManager` address (any case) and whether the contract `emitsGasGateEvent`.
+ * whole outcome `{ stops: [], processed: [] }`.
+ * @param params - The `receipt` (only its `logs` are read) and the `withdrawManager` address (any case).
  * @returns The outcome; see {@link ProcessExitsOutcome}.
  * @group Bridge status
  */
 export const readProcessExitsOutcome = ({
   receipt,
-  withdrawManager,
-  emitsGasGateEvent = false
+  withdrawManager
 }: {
   receipt: { logs: readonly ReceiptLog[] };
   withdrawManager: Hex;
-  emitsGasGateEvent?: boolean;
 }): ProcessExitsOutcome => {
   try {
     const manager = withdrawManager.toLowerCase();
@@ -195,14 +184,10 @@ export const readProcessExitsOutcome = ({
         });
       }
     }
-    const [firstStop, ...otherStops] = stops;
-    if (firstStop !== undefined) {
-      return { gasGate: 'reached', stops: [firstStop, ...otherStops], processed };
-    }
-    return { gasGate: emitsGasGateEvent ? 'not-reached' : 'unknown', stops: [], processed };
+    return { stops, processed };
   } catch {
-    // A log the decoding above did not anticipate: the honest answer is that the
-    // logs could not be read, never a rejection of a successful transaction.
+    // A log the decoding above did not anticipate: the answer is that the logs
+    // could not be read, never a rejection of a successful transaction.
     return unreadable();
   }
 };
@@ -220,12 +205,10 @@ export const readProcessExitsOutcome = ({
  */
 export const withProcessExitsOutcome = ({
   result,
-  withdrawManager,
-  emitsGasGateEvent
+  withdrawManager
 }: {
   result: TxResult;
   withdrawManager: Hex;
-  emitsGasGateEvent: boolean;
 }): ProcessExitsTxResult => {
   let memo: Promise<ProcessExitsReceipt> | undefined;
   return {
@@ -234,7 +217,7 @@ export const withProcessExitsOutcome = ({
       memo ??= result.confirmed().then(
         (receipt) => ({
           ...receipt,
-          exits: readProcessExitsOutcome({ receipt, withdrawManager, emitsGasGateEvent })
+          exits: readProcessExitsOutcome({ receipt, withdrawManager })
         }),
         (err: unknown) => {
           memo = undefined;

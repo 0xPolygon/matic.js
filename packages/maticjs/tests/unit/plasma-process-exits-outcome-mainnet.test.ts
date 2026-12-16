@@ -44,14 +44,12 @@ describe('readProcessExitsOutcome on a mainnet processExits receipt', () => {
     );
   });
 
-  it('answers unknown on the contract without the gate and lists both processed exits', () => {
+  it('lists no stop on the contract that logs none and lists both processed exits', () => {
     const outcome = readProcessExitsOutcome({
       receipt: { logs },
-      withdrawManager: WITHDRAW_MANAGER,
-      emitsGasGateEvent: false
+      withdrawManager: WITHDRAW_MANAGER
     });
     expect(outcome).deep.equal({
-      gasGate: 'unknown',
       stops: [],
       processed: [
         {
@@ -75,6 +73,6 @@ describe('readProcessExitsOutcome on a mainnet processExits receipt', () => {
       receipt: { logs },
       withdrawManager: '0x0000000000000000000000000000000000000001'
     });
-    expect(outcome).deep.equal({ gasGate: 'unknown', stops: [], processed: [] });
+    expect(outcome).deep.equal({ stops: [], processed: [] });
   });
 });

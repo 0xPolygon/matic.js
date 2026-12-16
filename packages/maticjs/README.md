@@ -547,14 +547,16 @@ never read.
 >   one that has only that), and that stops at the first exit that is not
 >   yet due. Either way the transaction succeeds and your exit stays queued. After
 >   the receipt, call `getWithdrawStatus` and look for `{ exited: true }`.
-> - **`confirmed()` reports what the transaction did.** `completeWithdraw` and
+> - **`confirmed()` reports what the withdraw manager logged.** `completeWithdraw` and
 >   `processExits` resolve with the receipt plus `exits`: `exits.processed` lists the
->   exits the transaction processed (any owner's), and `exits.gasGate` is
->   `'reached'` when the loop stopped for lack of gas (`exits.stops` names each exit
->   left queued), `'not-reached'` when it did not, and `'unknown'` on a contract
->   that does not report the stop. Processed is not paid. A receipt you did not send
->   (a wrapper contract, a `prepare*` transaction) goes to `readProcessExitsOutcome`
->   from `@polygonlabs/maticjs/plasma`.
+>   exits the transaction processed (any owner's), and `exits.stops` lists the gas
+>   stops the contract logged. Each stop names the first exit left in a queue that
+>   stopped; later exits in that queue are left too and are not listed. An empty
+>   `exits.stops` means no stop was logged: the Ethereum mainnet contract logs no gas
+>   stops until it is upgraded, so `exits.stops` is empty there, and an empty
+>   `exits.processed` does not mean no exit was due. Read `getWithdrawStatus`. Processed
+>   is not paid. A receipt you did not send (a wrapper contract, a `prepare*`
+>   transaction) goes to `readProcessExitsOutcome` from `@polygonlabs/maticjs/plasma`.
 > - **Default gas.** Without `options.gasLimit`, the SDK reads the gas gate the
 >   contract declares. When the contract has `PROCESS_EXIT_GAS_LIMIT`, the limit is
 >   the larger of that value plus 300,000 (plus `PROCESS_EXITS_GAS_PER_EXIT`,
