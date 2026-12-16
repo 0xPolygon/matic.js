@@ -664,7 +664,7 @@ describe('PlasmaWithdrawManager with PROCESS_EXIT_GAS_LIMIT', () => {
       expect(chain.estimates).lengthOf(0);
     });
 
-    it('accepts a limit below the old default, so a limit above the minimum goes as given', async () => {
+    it('accepts a limit below 1.1M, so a limit above the minimum goes as given', async () => {
       const chain = upgraded();
       chain.queue({ token: TOKEN_A, queue: QUEUE_A, size: 1n });
       await managerOn(chain).processExits({ tokens: [TOKEN_A] }, { gasLimit: 1_000_000n });
@@ -1152,7 +1152,7 @@ describe.each(LIBRARIES)('PROCESS_EXIT_GAS_LIMIT read on %s', (_library, build) 
   });
 
   it.each(ABSENT)(
-    'falls back to the ON_FINALIZE sizing on %s, with the old floor and the old default',
+    'falls back to the ON_FINALIZE sizing on %s, with the ON_FINALIZE floor and the estimate default',
     async (_name, answer) => {
       const node = new StubNode();
       node.gate = answer;

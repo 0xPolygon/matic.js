@@ -577,20 +577,21 @@ never read.
 > - **Your own `gasLimit`.** A limit you pass is used exactly as given, with one
 >   exception: a limit below the floor is refused with `ExitGasLimitTooLowError`
 >   before anything is sent, because it may not get the contract's loop started,
->   and then the call succeeds and pays nothing. The floor is the contract's `PROCESS_EXIT_GAS_LIMIT` plus
->   50,000 gas for the call's own overhead (850,000 at an 800,000 gate), or, on a
->   contract without it, its `ON_FINALIZE_GAS_LIMIT` reserve plus
->   `PRE_LOOP_GAS_ALLOWANCE` (30,000 gas).
->   `info.minimum` on that error is the floor. Read it rather
->   than hardcoding a number, because it follows the contract. The floor is a
->   lower bound: where the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits just
->   below the smallest limit measured to pay one exit (about 852,167 at an
->   800,000 gate), so no limit that pays is refused. A limit between the floor and
->   about 852,000 completes without processing anything, and a higher one can still complete without
->   processing anything, more so when you name several tokens.
+>   and then the call succeeds and pays nothing. The floor is the contract's
+>   `PROCESS_EXIT_GAS_LIMIT` plus 50,000 gas for the call's own overhead
+>   (850,000 at an 800,000 gate), or, on a contract without it, its
+>   `ON_FINALIZE_GAS_LIMIT` reserve plus `PRE_LOOP_GAS_ALLOWANCE` (30,000 gas).
+>   `info.minimum` on that error is the floor. Read it rather than hardcoding a
+>   number, because it follows the contract. The floor is a lower bound: where
+>   the contract declares `PROCESS_EXIT_GAS_LIMIT` it sits just below the
+>   smallest limit measured to pay one exit (about 852,167 at an 800,000 gate),
+>   so no limit that pays is refused. A limit between the floor and about
+>   852,000 completes without processing anything, and a higher one can still
+>   complete without processing anything, more so when you name several tokens.
 >   Passing the raw `eth_estimateGas` value always does, because the estimate is
 >   the gas the run used, not the gas the loop needs left at its start. Leave
->   `gasLimit` unset unless you must set it; the SDK's default is the safe value.
+>   `gasLimit` unset unless you must set it; the SDK's default is the safe
+>   value.
 > - **Send `confirmWithdraw` and `confirmWithdrawFast` from the account that
 >   burned.** The predicate starts the exit only for the account the burn's
 >   `Withdraw` log names as `from`, so confirm from that account.
