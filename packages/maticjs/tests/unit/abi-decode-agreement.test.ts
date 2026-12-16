@@ -12,6 +12,7 @@ import {
 import * as bridgeAbis from '../../src/abi/index.ts';
 import * as plasmaAbis from '../../src/abi/plasma/index.ts';
 import { decodeAbiResult, decodeAbiValue } from '../../src/internal/decode.ts';
+import { PlasmaProcessExitGasLimitABI } from '../../src/plasma/process-exit-gas-limit-abi.ts';
 import { adapterOver, LIBRARIES, quantity } from './contract-call-harness.ts';
 
 /**
@@ -36,7 +37,8 @@ const ABIS: ReadonlyArray<readonly [string, readonly unknown[]]> = [
   ...Object.entries(bridgeAbis),
   ...Object.entries(plasmaAbis),
   ['FailedStateSyncHashesABI', FailedStateSyncHashesABI],
-  ['ReplayFailedStateSyncABI', ReplayFailedStateSyncABI]
+  ['ReplayFailedStateSyncABI', ReplayFailedStateSyncABI],
+  ['PlasmaProcessExitGasLimitABI', PlasmaProcessExitGasLimitABI]
 ];
 
 const isFunction = (entry: unknown): entry is AbiFunction =>

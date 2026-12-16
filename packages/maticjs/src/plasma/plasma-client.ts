@@ -501,9 +501,12 @@ export class PlasmaClient {
    * When no token has a queued exit it rejects with an `ExitError` whose cause
    * is `ExitQueueEmptyError`, and sends nothing; someone else may already have processed yours, so read
    * `getWithdrawStatus` before retrying. Without `options.gasLimit` the gas
-   * limit is the node's estimate plus 350,000 gas per queued exit, and never
-   * more than 16,000,000. A
-   * `gasLimit` too low to start the contract's exit loop is refused with an
+   * limit follows the gas gate the deployed contract declares. With
+   * `PROCESS_EXIT_GAS_LIMIT` it is the larger of that value plus 300,000 (plus
+   * 350,000 gas for each queued exit after the first) and the node's estimate
+   * plus 350,000 gas per queued exit; without it, the node's estimate plus
+   * 350,000 gas per queued exit. Either way never more than 16,000,000. A
+   * `gasLimit` below the least the SDK accepts, which may not get the contract's exit loop started, is refused with an
    * `ExitError` whose cause is `ExitGasLimitTooLowError`; a higher one is
    * used exactly as given and can still process nothing if it is too small.
    * Every problem the SDK detects arrives this way, as an `ExitError` whose
@@ -540,7 +543,7 @@ export class PlasmaClient {
    * and processes nothing. Rejects with an `ExitError` whose cause is
    * `ExitQueueEmptyError` when no token has a queued exit.
    * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
-   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` is checked against the least the contract's exit loop needs and is not part of the transaction returned; `from` and the other fields are ignored.
+   * @param options - Optional overrides; only `value` and `gasLimit` are used. A `gasLimit` below the least limit the SDK accepts is refused, and it is not part of the transaction returned; `from` and the other fields are ignored.
    * @returns The unsigned transaction `{ to, data, value? }` to send on Ethereum.
    */
   async prepareProcessExits(
@@ -558,13 +561,19 @@ export class PlasmaClient {
   /**
    * Returns the gas limit to set on a processExits transaction that you send yourself.
    *
-   * It is the limit {@link processExits} uses when you pass no `gasLimit`: the
-   * node's estimate plus 350,000 gas for every queued exit of the tokens, and
-   * never more than 16,000,000. Use it with {@link prepareProcessExits}.
+   * It is the limit {@link processExits} uses when you pass no `gasLimit`.
+   * When the contract declares `PROCESS_EXIT_GAS_LIMIT` it is the larger of
+   * that value plus 300,000 (plus 350,000 gas for each queued exit of the
+   * tokens after the first) and the node's estimate plus 350,000 gas for every
+   * queued exit of the tokens (1,100,000 for one exit at an 800,000 gate); when
+   * it does not, the node's estimate plus 350,000 gas for every queued exit of
+   * the tokens. It
+   * is never more than 16,000,000. Use it with {@link prepareProcessExits}.
    *
    * **The sender MUST set at least this value.** The contract pays out exits
    * one after another and stops, without reverting, once the gas left falls
-   * to a threshold the contract sets (300,000 gas in the contract's source). A wallet's own estimate is the gas the run used,
+   * to a threshold the contract sets (`PROCESS_EXIT_GAS_LIMIT`, or
+   * `ON_FINALIZE_GAS_LIMIT`, 300,000 gas, on a contract without it). A wallet's own estimate is the gas the run used,
    * not the gas left the loop needs when it starts, so a transaction sized by
    * that estimate alone succeeds and processes nothing.
    *

@@ -56,7 +56,9 @@ const word = (v: Hex | bigint): Hex =>
 const READS: Record<string, Hex> = {
   [toFunctionSelector('function exitsQueues(address)')]: word(QUEUE),
   [toFunctionSelector('function currentSize()')]: word(1n),
-  [toFunctionSelector('function ON_FINALIZE_GAS_LIMIT()')]: word(300_000n)
+  [toFunctionSelector('function ON_FINALIZE_GAS_LIMIT()')]: word(300_000n),
+  // The deployment before the upgrade answers an unknown getter with empty data.
+  [toFunctionSelector('function PROCESS_EXIT_GAS_LIMIT()')]: '0x'
 };
 
 /** A chain that answers its id and the queue reads `processExits` makes before it writes. */
