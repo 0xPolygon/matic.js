@@ -639,7 +639,7 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Sends the Ethereum transaction that pays out queued exits for this token, the last step of a withdrawal.
+   * Sends the Ethereum transaction that processes the queued exits for this token, the last step of a withdrawal.
    *
    * Call it once getWithdrawStatus reports `'ready-to-process'`. It processes
    * this token's whole exit queue: every exit whose waiting period has ended,
@@ -653,7 +653,8 @@ export class PlasmaERC20 {
    * yours included, when it ran short of gas. `confirmed()` resolves with the
    * receipt and `exits`, which lists what the withdraw manager logged: the exits
    * it processed (`exits.processed`) and the gas stops it reported
-   * (`exits.stops`). An empty `exits.stops` means no stop was logged, and the
+   * (`exits.stops`). An empty `exits.stops` means no stop was read from the logs
+   * (a withdraw manager log that cannot be read empties both lists), and the
    * Ethereum mainnet contract logs none until it is upgraded. Read
    * `getWithdrawStatus` to see whether your own exit was processed. Processed is
    * not paid: the contract records an exit as processed even when its payout

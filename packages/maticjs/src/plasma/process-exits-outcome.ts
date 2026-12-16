@@ -66,8 +66,9 @@ export interface GasGateStop {
  * than once. Each entry names the first exit left in a queue that stopped; later
  * exits in that queue are left too and are not listed. A stop is not a failure:
  * the transaction succeeded, and a further call with enough gas, sized by
- * `getProcessExitsGasLimit`, processes the exits that remain. An empty `stops`
- * means no stop was logged. A contract that does not log gas stops, such as the
+ * `getProcessExitsGasLimit`, processes more of the exits that remain. An empty
+ * `stops` means no stop was read from the logs: a withdraw manager log that
+ * cannot be read empties both lists. A contract that does not log gas stops, such as the
  * Ethereum mainnet withdraw manager until it is upgraded, leaves `stops` empty
  * when it runs short of gas too; read `getWithdrawStatus` there.
  *
@@ -81,7 +82,7 @@ export interface GasGateStop {
  * @group Bridge status
  */
 export interface ProcessExitsOutcome {
-  /** The gas stops the contract logged; empty when none was logged. */
+  /** The gas stops read from the contract's logs; empty when none was read. */
   readonly stops: readonly GasGateStop[];
   /** The exits the contract logged as processed. */
   readonly processed: readonly ProcessedExit[];
@@ -140,9 +141,9 @@ const firstWord = (data: string): bigint | undefined =>
  * calls the withdraw manager several times aggregates: `processed` holds every
  * `Withdraw` log from it and `stops` one entry per stop, in log order.
  *
- * Every value is what the logs show and nothing more. A receipt with no
+ * Every value listed is one the logs show, and nothing more. A receipt with no
  * withdraw manager log gives `{ stops: [], processed: [] }`, whatever the
- * transaction did.
+ * transaction did, and so does one with a log that could not be read (below).
  *
  * It never throws. A log from the withdraw manager with either topic whose
  * shape does not match (the wrong number of topics, short data) makes the

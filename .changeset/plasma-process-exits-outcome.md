@@ -8,7 +8,7 @@ Plasma `processExits` and `completeWithdraw` report what the withdraw manager lo
 
 `exits.processed` lists the exits the transaction processed, each with its `exitId`, `exitor`, `token` and `amount`. An exit is processed when the contract records it as exited, which does not say the payout succeeded. An empty `processed` does not mean no exit was due: a contract that does not log gas stops lists nothing when it runs short of gas too.
 
-`exits.stops` lists the gas stops the contract logged, each with the `token`, the `exitId` and the `gasLeft` inside the withdraw manager call. A stop names the first exit left in a queue that stopped; later exits in that queue are left too and are not listed. A stop is not a failure: the transaction succeeded, and a further call with enough gas, sized by `getProcessExitsGasLimit`, processes the rest. An empty `stops` means no stop was logged.
+`exits.stops` lists the gas stops the contract logged, each with the `token`, the `exitId` and the `gasLeft` inside the withdraw manager call. A stop names the first exit left in a queue that stopped; later exits in that queue are left too and are not listed. A stop is not a failure: the transaction succeeded, and a further call with enough gas, sized by `getProcessExitsGasLimit`, processes more of the exits that remain. An empty `stops` means no stop was read from the logs: a withdraw manager log that cannot be read empties both lists.
 
 The Ethereum mainnet contract does not log gas stops until it is upgraded, so `stops` there is always empty. Read `getWithdrawStatus` to see whether an exit was processed.
 

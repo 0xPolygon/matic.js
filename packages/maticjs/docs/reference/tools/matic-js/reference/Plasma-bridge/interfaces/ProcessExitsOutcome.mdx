@@ -10,8 +10,9 @@ order; a transaction that calls `processExits` several times can stop more
 than once. Each entry names the first exit left in a queue that stopped; later
 exits in that queue are left too and are not listed. A stop is not a failure:
 the transaction succeeded, and a further call with enough gas, sized by
-`getProcessExitsGasLimit`, processes the exits that remain. An empty `stops`
-means no stop was logged. A contract that does not log gas stops, such as the
+`getProcessExitsGasLimit`, processes more of the exits that remain. An empty
+`stops` means no stop was read from the logs: a withdraw manager log that
+cannot be read empties both lists. A contract that does not log gas stops, such as the
 Ethereum mainnet withdraw manager until it is upgraded, leaves `stops` empty
 when it runs short of gas too; read `getWithdrawStatus` there.
 
@@ -34,5 +35,5 @@ payout failed.
 <ResponseField name={"stops"} id={"property-stops"}>
   **Type:** <code>{"readonly "}[GasGateStop](/tools/matic-js/reference/Plasma-bridge/interfaces/GasGateStop){"[]"}</code>
 
-  The gas stops the contract logged; empty when none was logged.
+  The gas stops read from the contract's logs; empty when none was read.
 </ResponseField>

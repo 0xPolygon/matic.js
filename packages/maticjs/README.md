@@ -552,7 +552,8 @@ never read.
 >   exits the transaction processed (any owner's), and `exits.stops` lists the gas
 >   stops the contract logged. Each stop names the first exit left in a queue that
 >   stopped; later exits in that queue are left too and are not listed. An empty
->   `exits.stops` means no stop was logged: the Ethereum mainnet contract logs no gas
+>   `exits.stops` means no stop was read from the logs (a withdraw manager log that
+>   cannot be read empties both lists): the Ethereum mainnet contract logs no gas
 >   stops until it is upgraded, so `exits.stops` is empty there, and an empty
 >   `exits.processed` does not mean no exit was due. Read `getWithdrawStatus`. Processed
 >   is not paid. A receipt you did not send (a wrapper contract, a `prepare*`

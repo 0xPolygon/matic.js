@@ -518,7 +518,8 @@ export class PlasmaClient {
    * queue: the contract's loop stops when too little gas is left. `confirmed()`
    * resolves with the receipt and `exits`, which lists what the withdraw
    * manager logged: the exits it processed (`exits.processed`) and the gas stops
-   * it reported (`exits.stops`). An empty `exits.stops` means no stop was logged,
+   * it reported (`exits.stops`). An empty `exits.stops` means no stop was read
+   * from the logs (a withdraw manager log that cannot be read empties both lists),
    * and the Ethereum mainnet contract logs none until it is upgraded; read
    * `getWithdrawStatus`. Processed is not paid: the contract records an exit as
    * processed even when its payout failed. For a receipt you did not send, use

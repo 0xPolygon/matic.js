@@ -22,9 +22,9 @@ any named like the withdraw manager's, are ignored. A transaction that
 calls the withdraw manager several times aggregates: `processed` holds every
 `Withdraw` log from it and `stops` one entry per stop, in log order.
 
-Every value is what the logs show and nothing more. A receipt with no
+Every value listed is one the logs show, and nothing more. A receipt with no
 withdraw manager log gives `{ stops: [], processed: [] }`, whatever the
-transaction did.
+transaction did, and so does one with a log that could not be read (below).
 
 It never throws. A log from the withdraw manager with either topic whose
 shape does not match (the wrong number of topics, short data) makes the
