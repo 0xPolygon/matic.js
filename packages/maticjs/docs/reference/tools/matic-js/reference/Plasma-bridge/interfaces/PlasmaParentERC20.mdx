@@ -250,7 +250,7 @@ The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt
 Sends the Ethereum transaction that pays out queued exits for this token, the last step of a withdrawal.
 
 ```typescript
-completeWithdraw(options?: TxOptions): Promise<TxResult>
+completeWithdraw(options?: TxOptions): Promise<ProcessExitsTxResult>
 ```
 
 Call it once getWithdrawStatus reports `'ready-to-process'`. It processes
@@ -261,6 +261,15 @@ processes the MATIC queue; any other token processes its own. Gas, and
 the [ExitError](/tools/matic-js/errors#operation-errors) caused by [ExitQueueEmptyError](/tools/matic-js/errors/ExitQueueEmptyError) when nothing is queued,
 are as for [PlasmaClient.processExits](/tools/matic-js/reference/Plasma-bridge/classes/PlasmaClient#processexits).
 
+A mined call that succeeds can still have left due exits in the queue,
+yours included, when it ran short of gas. `confirmed()` resolves with the
+receipt and `exits`, which lists the exits the transaction processed and
+says whether the loop stopped for gas (`exits.gasGate`: `'reached'`,
+`'not-reached'` or `'unknown'`). It is `'unknown'` on a contract that does
+not report the stop. Read `getWithdrawStatus` to see whether your own exit
+was processed. Processed is not paid: the contract records an exit as
+processed even when its payout failed.
+
 **Parameters**
 
 <ResponseField name={"options"} id={"completewithdraw-options"} type={"TxOptions"} typeHref={"/tools/matic-js/reference/PoS-bridge/interfaces/TxOptions"}>
@@ -269,9 +278,9 @@ are as for [PlasmaClient.processExits](/tools/matic-js/reference/Plasma-bridge/c
 
 **Returns**
 
-<code>{"Promise<"}[TxResult](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult){">"}</code>
+<code>{"Promise<"}[ProcessExitsTxResult](/tools/matic-js/reference/Plasma-bridge/interfaces/ProcessExitsTxResult){">"}</code>
 
-The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
 
 ## Balances
 

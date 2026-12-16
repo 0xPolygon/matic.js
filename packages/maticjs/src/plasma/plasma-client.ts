@@ -13,7 +13,7 @@
  * Plasma ABI, and Plasma consumers carry none of the PoS bridge's ABIs except
  * `RootChain`, which checkpoint reads need.
  */
-import type { Adapter, BlockTag, Hex, PreparedTx, TxResult } from '../adapter.js';
+import type { Adapter, BlockTag, Hex, PreparedTx } from '../adapter.js';
 import type { Abi } from '../internal/abi-types.js';
 import type { ContractCallerOptions } from '../internal/contract-caller.js';
 import type { Logger } from '../logger.js';
@@ -25,6 +25,7 @@ import type {
   PlasmaParentERC20,
   PlasmaWithdrawStatusParams
 } from './erc20.js';
+import type { ProcessExitsTxResult } from './process-exits-outcome.js';
 import type { PlasmaBurnReader, PlasmaWithdrawStatus } from './withdraw-status.js';
 
 import { PlasmaDepositManagerABI } from '../abi/plasma/DepositManager.js';
@@ -513,17 +514,27 @@ export class PlasmaClient {
    * cause names the condition; an error from the wallet, the node or your web3
    * library is rethrown unchanged.
    *
+   * A mined `processExits` that succeeds can still have left due exits in the
+   * queue: the contract's loop stops when too little gas is left. `confirmed()`
+   * resolves with the receipt and `exits`, which lists the exits the
+   * transaction processed and says whether the loop stopped for gas
+   * (`exits.gasGate`: `'reached'`, `'not-reached'` or `'unknown'`). It is
+   * `'unknown'` on a contract that does not report the stop; read
+   * `getWithdrawStatus`. Processed is not paid: the contract records an exit as
+   * processed even when its payout failed. For a receipt you did not send, use
+   * {@link readProcessExitsOutcome}.
+   *
    * Example, the whole of `examples/plasma-process-exits.ts`:
    *
    * {@includeCode ../../examples/plasma-process-exits.ts}
    * @param params - The tokens whose exit queues to process; see {@link ProcessExitsParams}.
    * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
-   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
    */
   async processExits(
     params: ProcessExitsParams,
     options: ContractCallerOptions = {}
-  ): Promise<TxResult> {
+  ): Promise<ProcessExitsTxResult> {
     return withOperation({
       error: ExitError,
       info: { operation: 'processExits', mode: 'write' },

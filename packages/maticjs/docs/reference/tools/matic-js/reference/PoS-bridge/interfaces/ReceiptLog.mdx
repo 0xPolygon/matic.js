@@ -11,18 +11,18 @@ the transaction emitted.
 
 ## Fields
 
-<ResponseField name={"address"} id={"property-address"} type={"string"}>
+<ResponseField name={"address"} id={"property-address"} type={"string"} required>
   Address of the contract that emitted the log, 0x-prefixed.
 </ResponseField>
 
-<ResponseField name={"data"} id={"property-data"} type={"string"}>
+<ResponseField name={"data"} id={"property-data"} type={"string"} required>
   ABI-encoded non-indexed event data, 0x-prefixed.
 </ResponseField>
 
-<ResponseField name={"logIndex"} id={"property-log-index"} type={"number"}>
+<ResponseField name={"logIndex"} id={"property-log-index"} type={"number"} required>
   Position of the log as reported by the node (its index within the block).
 </ResponseField>
 
-<ResponseField name={"topics"} id={"property-topics"} type={"readonly string[]"}>
+<ResponseField name={"topics"} id={"property-topics"} type={"readonly string[]"} required>
   Indexed topics; the first is the event signature hash.
 </ResponseField>

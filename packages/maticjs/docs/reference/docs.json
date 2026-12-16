@@ -110,6 +110,22 @@
           ]
          },
          {
+          "group": "Transactions",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/interfaces/ProcessExitsTxResult",
+           "tools/matic-js/reference/Plasma-bridge/types/ProcessExitsReceipt"
+          ]
+         },
+         {
+          "group": "Bridge status",
+          "pages": [
+           "tools/matic-js/reference/Plasma-bridge/types/ProcessExitsOutcome",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/ProcessedExit",
+           "tools/matic-js/reference/Plasma-bridge/interfaces/GasGateStop",
+           "tools/matic-js/reference/Plasma-bridge/functions/readProcessExitsOutcome"
+          ]
+         },
+         {
           "group": "Status",
           "pages": [
            "tools/matic-js/reference/Plasma-bridge/types/PlasmaWithdrawStatus",

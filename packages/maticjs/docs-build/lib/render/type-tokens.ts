@@ -98,6 +98,8 @@ export const tokens = ({
         ...join({ scope, types: type.elements, separator: ', ' }),
         { text: ']' }
       ];
+    case 'rest':
+      return [{ text: '...' }, ...tokens({ scope, type: type.elementType, parent: 'array' })];
     case 'namedTupleMember':
       return [
         { text: type.name + (type.isOptional ? '?: ' : ': ') },

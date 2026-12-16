@@ -122,3 +122,11 @@ export type {
   PlasmaWithdrawStatusParams
 } from './erc20.js';
 export type { PlasmaWithdrawNotExitedReason, PlasmaWithdrawStatus } from './withdraw-status.js';
+export { readProcessExitsOutcome } from './process-exits-outcome.js';
+export type {
+  GasGateStop,
+  ProcessedExit,
+  ProcessExitsOutcome,
+  ProcessExitsReceipt,
+  ProcessExitsTxResult
+} from './process-exits-outcome.js';

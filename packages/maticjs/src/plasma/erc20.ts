@@ -19,6 +19,7 @@ import type { Adapter, Hex, PreparedTx, TxResult } from '../adapter.js';
 import type { ContractCallerOptions } from '../internal/contract-caller.js';
 import type { ExitProofBuilder } from '../internal/exit-proof.js';
 import type { Logger } from '../logger.js';
+import type { ProcessExitsTxResult } from './process-exits-outcome.js';
 import type { PlasmaWithdrawManager } from './withdraw-manager.js';
 import type { PlasmaWithdrawStatus } from './withdraw-status.js';
 
@@ -647,10 +648,19 @@ export class PlasmaERC20 {
    * processes the MATIC queue; any other token processes its own. Gas, and
    * the `ExitError` caused by `ExitQueueEmptyError` when nothing is queued,
    * are as for {@link PlasmaClient.processExits}.
+   *
+   * A mined call that succeeds can still have left due exits in the queue,
+   * yours included, when it ran short of gas. `confirmed()` resolves with the
+   * receipt and `exits`, which lists the exits the transaction processed and
+   * says whether the loop stopped for gas (`exits.gasGate`: `'reached'`,
+   * `'not-reached'` or `'unknown'`). It is `'unknown'` on a contract that does
+   * not report the stop. Read `getWithdrawStatus` to see whether your own exit
+   * was processed. Processed is not paid: the contract records an exit as
+   * processed even when its payout failed.
    * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
-   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
    */
-  async completeWithdraw(options: ContractCallerOptions = {}): Promise<TxResult> {
+  async completeWithdraw(options: ContractCallerOptions = {}): Promise<ProcessExitsTxResult> {
     return withOperation({
       error: ExitError,
       info: {
