@@ -89,29 +89,35 @@ const baseFiles = {
 };
 
 describe('prepare.mjs reading a tag', () => {
-  it('reads the files and the navigation as the tag holds them, not as the working tree does', () => {
-    const cwd = makeRepo({ files: baseFiles });
-    const tagged = commitAll({ cwd, message: 'release' });
-    git({ cwd, args: ['tag', '@polygonlabs/maticjs@4.1.0', tagged] });
+  // Each of these builds throwaway repositories and spawns git a dozen times or more,
+  // which can take longer than the 5 s default when the test workers share the machine.
+  it(
+    'reads the files and the navigation as the tag holds them, not as the working tree does',
+    { timeout: 30_000 },
+    () => {
+      const cwd = makeRepo({ files: baseFiles });
+      const tagged = commitAll({ cwd, message: 'release' });
+      git({ cwd, args: ['tag', '@polygonlabs/maticjs@4.1.0', tagged] });
 
-    // A later commit changes a page and the navigation; the tag must not see it.
-    writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/A.mdx'), '# A v2\n');
-    writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/B.mdx'), '# B\n');
-    writeFileSync(join(cwd, SOURCE, 'docs.json'), docsJson(['tools/matic-js/reference/B']));
-    commitAll({ cwd, message: 'later' });
+      // A later commit changes a page and the navigation; the tag must not see it.
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/A.mdx'), '# A v2\n');
+      writeFileSync(join(cwd, SOURCE, 'tools/matic-js/reference/B.mdx'), '# B\n');
+      writeFileSync(join(cwd, SOURCE, 'docs.json'), docsJson(['tools/matic-js/reference/B']));
+      commitAll({ cwd, message: 'later' });
 
-    const files = readTagFiles({ cwd, commit: tagged });
-    expect([...files.keys()].sort()).to.deep.equal([
-      'snippets/matic-js/examples/x.mdx',
-      'tools/matic-js/reference-overview.mdx',
-      'tools/matic-js/reference/A.mdx'
-    ]);
-    expect(files.get('tools/matic-js/reference/A.mdx')?.toString('utf8')).equal('# A v1\n');
-    expect(JSON.stringify(readTagNav({ cwd, commit: tagged }))).to.include(
-      'tools/matic-js/reference/A'
-    );
-    expect(JSON.stringify(readTagNav({ cwd, commit: tagged }))).not.include('reference/B');
-  });
+      const files = readTagFiles({ cwd, commit: tagged });
+      expect([...files.keys()].sort()).to.deep.equal([
+        'snippets/matic-js/examples/x.mdx',
+        'tools/matic-js/reference-overview.mdx',
+        'tools/matic-js/reference/A.mdx'
+      ]);
+      expect(files.get('tools/matic-js/reference/A.mdx')?.toString('utf8')).equal('# A v1\n');
+      expect(JSON.stringify(readTagNav({ cwd, commit: tagged }))).to.include(
+        'tools/matic-js/reference/A'
+      );
+      expect(JSON.stringify(readTagNav({ cwd, commit: tagged }))).not.include('reference/B');
+    }
+  );
 
   it('lists only the package tags', () => {
     const cwd = makeRepo({ files: baseFiles });
@@ -143,7 +149,7 @@ describe('prepare.mjs reading a tag', () => {
     expect(() => readTagFiles({ cwd, commit })).to.throw('not a regular file');
   });
 
-  it('refuses a file that is not .mdx below the two folders', () => {
+  it('refuses a file that is not .mdx below the two folders', { timeout: 30_000 }, () => {
     for (const path of ['tools/matic-js/diagram.png', 'snippets/matic-js/examples/run.sh']) {
       const cwd = makeRepo({ files: { ...baseFiles, [`${SOURCE}/${path}`]: 'x' } });
       const commit = commitAll({ cwd, message: 'extra' });
