@@ -108,6 +108,14 @@ burn once its checkpoint exists, so the burn hash identifies the entry.
 Repeat the recipe above with the same package versions and the same fixed
 inputs. A newer plugin or core version is a different recording.
 
+## The `processExits` receipt
+
+`process-exits-mainnet-receipt.json` is the answer of `eth_getTransactionReceipt`
+from a public Ethereum RPC endpoint for a mainnet `processExits` transaction
+sent to the `WithdrawManagerProxy`. The test that reads it names the
+transaction hash. It pins the decode of real `Withdraw` logs, on the contract
+that has no `PROCESS_EXIT_GAS_LIMIT`.
+
 ## When a test against these fixtures fails
 
 A mismatch means this package's encoding has changed from what 3.x sends. Find
