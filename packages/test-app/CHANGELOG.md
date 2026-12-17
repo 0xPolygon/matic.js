@@ -1,5 +1,12 @@
 # @polygonlabs/maticjs-test-app
 
+## 0.0.3
+
+### Patch Changes
+
+- Updated dependencies [[`0ea9566`](https://github.com/0xPolygon/matic.js/commit/0ea9566f9e77c9d6551110f27b154c51d35a5487), [`5f24e7f`](https://github.com/0xPolygon/matic.js/commit/5f24e7fcc0cdcc9335e8dacfc4cfb856655c6b4d), [`0002c39`](https://github.com/0xPolygon/matic.js/commit/0002c390c19fa953e87c25481688e8d8d3e62479)]:
+  - @polygonlabs/maticjs@4.2.0
+
 ## 0.0.2
 
 ### Patch Changes
