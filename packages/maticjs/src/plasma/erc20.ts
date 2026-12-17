@@ -19,6 +19,7 @@ import type { Adapter, Hex, PreparedTx, TxResult } from '../adapter.js';
 import type { ContractCallerOptions } from '../internal/contract-caller.js';
 import type { ExitProofBuilder } from '../internal/exit-proof.js';
 import type { Logger } from '../logger.js';
+import type { ProcessExitsTxResult } from './process-exits-outcome.js';
 import type { PlasmaWithdrawManager } from './withdraw-manager.js';
 import type { PlasmaWithdrawStatus } from './withdraw-status.js';
 
@@ -638,19 +639,30 @@ export class PlasmaERC20 {
   }
 
   /**
-   * Sends the Ethereum transaction that pays out queued exits for this token, the last step of a withdrawal.
+   * Sends the Ethereum transaction that processes the queued exits for this token, the last step of a withdrawal.
    *
    * Call it once getWithdrawStatus reports `'ready-to-process'`. It processes
-   * this token's whole exit queue, paying out every exit whose waiting period
-   * has ended, yours included. A Polygon native-token burn queues under the
+   * this token's whole exit queue: every exit whose waiting period has ended,
+   * yours included. A Polygon native-token burn queues under the
    * MATIC token even though it pays out POL, so a handle for the POL token
    * processes the MATIC queue; any other token processes its own. Gas, and
    * the `ExitError` caused by `ExitQueueEmptyError` when nothing is queued,
    * are as for {@link PlasmaClient.processExits}.
+   *
+   * A mined call that succeeds can still have left due exits in the queue,
+   * yours included, when it ran short of gas. `confirmed()` resolves with the
+   * receipt and `exits`, which lists what the withdraw manager logged: the exits
+   * it processed (`exits.processed`) and the gas stops it reported
+   * (`exits.stops`). An empty `exits.stops` means no stop was read from the logs
+   * (a withdraw manager log that cannot be read empties both lists), and the
+   * Ethereum mainnet contract logs none until it is upgraded. Read
+   * `getWithdrawStatus` to see whether your own exit was processed. Processed is
+   * not paid: the contract records an exit as processed even when its payout
+   * failed.
    * @param options - Optional transaction overrides, such as `from`, `gasLimit` (gas units), `maxFeePerGas` and `maxPriorityFeePerGas` (wei) and `nonce`.
-   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+   * @returns The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
    */
-  async completeWithdraw(options: ContractCallerOptions = {}): Promise<TxResult> {
+  async completeWithdraw(options: ContractCallerOptions = {}): Promise<ProcessExitsTxResult> {
     return withOperation({
       error: ExitError,
       info: {

@@ -108,6 +108,25 @@ burn once its checkpoint exists, so the burn hash identifies the entry.
 Repeat the recipe above with the same package versions and the same fixed
 inputs. A newer plugin or core version is a different recording.
 
+## The `processExits` receipt
+
+`process-exits-mainnet-receipt.json` is the answer of `eth_getTransactionReceipt`
+from a public Ethereum RPC endpoint for a mainnet `processExits` transaction
+sent to the `WithdrawManagerProxy`. The test that reads it names the
+transaction hash. It pins the decode of real `Withdraw` logs, on the contract
+that has no `PROCESS_EXIT_GAS_LIMIT`.
+
+## The gas gate receipt
+
+`process-exits-gas-gate-fork-receipt.json` is the receipt of a call to a wrapper
+contract that processed exits, produced on a local fork of Ethereum mainnet with
+the withdraw manager proxy pointed at the upgraded implementation. The
+transaction is not on mainnet. Its one log is the `ProcessExitsGasLimitReached`
+event the `WithdrawManagerProxy` emitted when the loop stopped at the gas gate
+before a due exit; it has no `Withdraw` log. The sender (`from`) and the
+target (`to`) are placeholder addresses; the logs, topics, data, block number
+and gas used are as the node returned them.
+
 ## When a test against these fixtures fails
 
 A mismatch means this package's encoding has changed from what 3.x sends. Find

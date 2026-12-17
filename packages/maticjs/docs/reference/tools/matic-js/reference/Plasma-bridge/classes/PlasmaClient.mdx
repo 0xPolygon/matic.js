@@ -163,10 +163,13 @@ Most applications never call these. Open the group to read them: `processExits()
 Sends one Ethereum transaction that processes the exit queues of several tokens.
 
 ```typescript
-processExits(params: ProcessExitsParams, options?: TxOptions): Promise<TxResult>
+processExits(
+  params: ProcessExitsParams,
+  options?: TxOptions
+): Promise<ProcessExitsTxResult>
 ```
 
-Every exit in those queues whose waiting period has ended is paid out,
+Every exit in those queues whose waiting period has ended is processed,
 yours and other people's. This is the last step of a withdrawal; for one
 token, `completeWithdraw` on its Ethereum handle does the same. Name the
 token each exit was queued under: for a Polygon native-token burn that is
@@ -186,6 +189,17 @@ used exactly as given and can still process nothing if it is too small.
 Every problem the SDK detects arrives this way, as an [ExitError](/tools/matic-js/errors#operation-errors) whose
 cause names the condition; an error from the wallet, the node or your web3
 library is rethrown unchanged.
+
+A mined `processExits` that succeeds can still have left due exits in the
+queue: the contract's loop stops when too little gas is left. `confirmed()`
+resolves with the receipt and `exits`, which lists what the withdraw
+manager logged: the exits it processed (`exits.processed`) and the gas stops
+it reported (`exits.stops`). An empty `exits.stops` means no stop was read
+from the logs (a withdraw manager log that cannot be read empties both lists),
+and the Ethereum mainnet contract logs none until it is upgraded; read
+`getWithdrawStatus`. Processed is not paid: the contract records an exit as
+processed even when its payout failed. For a receipt you did not send, use
+[readProcessExitsOutcome](/tools/matic-js/reference/Plasma-bridge/functions/readProcessExitsOutcome).
 
 Example, the whole of `examples/plasma-process-exits.ts`:
 
@@ -218,11 +232,21 @@ const plasma = await PlasmaClient.init({
 // Name the tokens, by their addresses on Ethereum. The exits pay out in the order they
 // were queued, and the gas limit grows with the number of exits in the queue.
 // A burn of Polygon's native token is queued under the MATIC token on Ethereum, not POL.
-const exits = await plasma.processExits({
+const sent = await plasma.processExits({
   tokens: ['0x<address of the token on Ethereum>']
 });
-console.log('process exits sent:', exits.hash);
-await exits.confirmed();
+console.log('process exits sent:', sent.hash);
+const { exits } = await sent.confirmed();
+// A successful transaction can leave due exits queued when it runs short of gas.
+// A stop is logged only by an upgraded contract; read getWithdrawStatus either way.
+if (exits.stops.length > 0) {
+  console.log(
+    'stopped for gas; first exits left:',
+    exits.stops.map((stop) => stop.exitId)
+  );
+} else {
+  console.log('no gas stop logged; exits processed:', exits.processed.length);
+}
 ```
 
 This example sends its transactions every time it is run and keeps no record of them. If a wait ends before the transaction is mined (with viem, `confirmed()` gives up after three minutes), the transaction may still be mined: do not send it again, and look it up by its hash, which the example prints as soon as the transaction is sent. Where a later call takes a transaction hash, pass `transactionHash` of the receipt, not `hash` of the result. [Send safely](/tools/matic-js/start/send-safely) shows how to record what was sent, so that running a program again cannot send a transaction twice.
@@ -239,9 +263,9 @@ This example sends its transactions every time it is run and keeps no record of 
 
 **Returns**
 
-<code>{"Promise<"}[TxResult](/tools/matic-js/reference/PoS-bridge/interfaces/TxResult){">"}</code>
+<code>{"Promise<"}[ProcessExitsTxResult](/tools/matic-js/reference/Plasma-bridge/interfaces/ProcessExitsTxResult){">"}</code>
 
-The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt.
+The sent transaction: its `hash`, and `confirmed()`, which waits for the receipt and resolves with it and `exits`.
 
 ### prepareProcessExits()
 

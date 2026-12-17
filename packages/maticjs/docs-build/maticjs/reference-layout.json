@@ -18,7 +18,14 @@
     },
     "Plasma bridge": {
       "Client": ["PlasmaClient", "PlasmaClientConfig"],
-      "Tokens": ["PlasmaParentERC20", "PlasmaChildERC20"]
+      "Tokens": ["PlasmaParentERC20", "PlasmaChildERC20"],
+      "Transactions": ["ProcessExitsTxResult", "ProcessExitsReceipt"],
+      "Bridge status": [
+        "ProcessExitsOutcome",
+        "ProcessedExit",
+        "GasGateStop",
+        "readProcessExitsOutcome"
+      ]
     },
     "Staking": {
       "Client": ["StakingClient", "StakingClientConfig", "StakingAddresses"],

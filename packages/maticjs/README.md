@@ -34,7 +34,7 @@ carries no code for the bridges and features you do not call:
 | Import                                                  | What it is for                                                                |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `@polygonlabs/maticjs`                                  | PoS bridge: `POSClient`, errors, status types                                 |
-| `@polygonlabs/maticjs/plasma`                           | Plasma bridge: `PlasmaClient` (ERC-20 deposits and withdrawals)                |
+| `@polygonlabs/maticjs/plasma`                           | Plasma bridge: `PlasmaClient` (ERC-20 deposits and withdrawals)               |
 | `@polygonlabs/maticjs/staking`                          | Validator and delegator staking: `StakingClient`                              |
 | `@polygonlabs/maticjs/viem`, `/ethers-v5`, `/ethers-v6` | The adapter factory for the library you use                                   |
 | `@polygonlabs/maticjs/abi`                              | The PoS and staking ABIs plus `RootChainABI`, for calls the SDK does not wrap |
@@ -547,6 +547,17 @@ never read.
 >   one that has only that), and that stops at the first exit that is not
 >   yet due. Either way the transaction succeeds and your exit stays queued. After
 >   the receipt, call `getWithdrawStatus` and look for `{ exited: true }`.
+> - **`confirmed()` reports what the withdraw manager logged.** `completeWithdraw` and
+>   `processExits` resolve with the receipt plus `exits`: `exits.processed` lists the
+>   exits the transaction processed (any owner's), and `exits.stops` lists the gas
+>   stops the contract logged. Each stop names the first exit left in a queue that
+>   stopped; later exits in that queue are left too and are not listed. An empty
+>   `exits.stops` means no stop was read from the logs (a withdraw manager log that
+>   cannot be read empties both lists): the Ethereum mainnet contract logs no gas
+>   stops until it is upgraded, so `exits.stops` is empty there, and an empty
+>   `exits.processed` does not mean no exit was due. Read `getWithdrawStatus`. Processed
+>   is not paid. A receipt you did not send (a wrapper contract, a `prepare*`
+>   transaction) goes to `readProcessExitsOutcome` from `@polygonlabs/maticjs/plasma`.
 > - **Default gas.** Without `options.gasLimit`, the SDK reads the gas gate the
 >   contract declares. When the contract has `PROCESS_EXIT_GAS_LIMIT`, the limit is
 >   the larger of that value plus 300,000 (plus `PROCESS_EXITS_GAS_PER_EXIT`,
