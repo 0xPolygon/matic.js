@@ -1,5 +1,35 @@
 # @polygonlabs/maticjs
 
+## 4.2.0
+
+### Minor Changes
+
+- [#518](https://github.com/0xPolygon/matic.js/pull/518) [`0ea9566`](https://github.com/0xPolygon/matic.js/commit/0ea9566f9e77c9d6551110f27b154c51d35a5487) Thanks [@maticjs-meta-sync-bot](https://github.com/apps/maticjs-meta-sync-bot)! - Update the vendored contract ABIs to `@polygonlabs/meta` 1.2.1.
+
+  The published ABI files remove or change at least one item.
+
+- [#525](https://github.com/0xPolygon/matic.js/pull/525) [`5f24e7f`](https://github.com/0xPolygon/matic.js/commit/5f24e7fcc0cdcc9335e8dacfc4cfb856655c6b4d) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Plasma `processExits` and `completeWithdraw` report what the withdraw manager logged: `confirmed()` resolves with the receipt plus `exits`.
+
+  ## What `exits` holds
+
+  `exits.processed` lists the exits the transaction processed, each with its `exitId`, `exitor`, `token` and `amount`. An exit is processed when the contract records it as exited, which does not say the payout succeeded. An empty `processed` does not mean no exit was due: a contract that does not log gas stops lists nothing when it runs short of gas too.
+
+  `exits.stops` lists the gas stops the contract logged, each with the `token`, the `exitId` and the `gasLeft` inside the withdraw manager call. A stop names the first exit left in a queue that stopped; later exits in that queue are left too and are not listed. A stop is not a failure: the transaction succeeded, and a further call with enough gas, sized by `getProcessExitsGasLimit`, processes more of the exits that remain. An empty `stops` means no stop was read from the logs: a withdraw manager log that cannot be read empties both lists.
+
+  The Ethereum mainnet contract does not log gas stops until it is upgraded, so `stops` there is always empty. Read `getWithdrawStatus` to see whether an exit was processed.
+
+  `confirmed()` rejects only as `TxResult.confirmed()` does and makes no extra network call: `exits` is read from the receipt's logs. The new types `ProcessExitsTxResult`, `ProcessExitsReceipt`, `ProcessExitsOutcome`, `ProcessedExit` and `GasGateStop` are exported from `@polygonlabs/maticjs/plasma`.
+
+  ## Receipts you did not send
+
+  `readProcessExitsOutcome({ receipt, withdrawManager })` reads the same outcome from any receipt, such as one from a wrapper contract or a `prepareProcessExits` transaction you sent yourself. It matches logs by the `WithdrawManager` that emitted them, never by the transaction's target, and never throws.
+
+- [#521](https://github.com/0xPolygon/matic.js/pull/521) [`0002c39`](https://github.com/0xPolygon/matic.js/commit/0002c390c19fa953e87c25481688e8d8d3e62479) Thanks [@Agusx1211](https://github.com/Agusx1211)! - Plasma `processExits` and `completeWithdraw` size their gas from the gas gate the deployed `WithdrawManager` declares. When the contract has `PROCESS_EXIT_GAS_LIMIT` (800,000 in the upgraded contract; the Ethereum mainnet proxy does not use it yet), the least `gasLimit` the SDK accepts is that value plus 50,000, and the default limit is the larger of that value plus 300,000 (plus 350,000 for each queued exit after the first) and the node's estimate plus 350,000 for each queued exit, capped at 16,000,000 (1,100,000 for one exit at an 800,000 gate). The contract starts an exit only while `gasleft()` is above that gate and otherwise returns success without paying, and the node's estimate is exactly that cheap run, so the estimate alone does not size the call there. `getProcessExitsGasLimit` and `getCompleteWithdrawGasLimit` return the same default.
+
+  On a contract that does not have `PROCESS_EXIT_GAS_LIMIT` (deployments without it) the minimum is `ON_FINALIZE_GAS_LIMIT` plus 30,000 and the default is the node's estimate plus 350,000 per queued exit. The SDK tells the two apart from the contract's own answer to the read (empty or undecodable data, or a revert), and never from a transport or RPC failure, which reaches you unchanged. The result is not cached, so an upgrade of the proxy is picked up on the next call. Each `processExits` or `completeWithdraw` call, and each `getProcessExitsGasLimit` or `getCompleteWithdrawGasLimit` call, makes one extra read of the contract; `prepareProcessExits` and `prepareCompleteWithdraw` make it only when you pass a `gasLimit`.
+
+  The floor is a lower bound: with `PROCESS_EXIT_GAS_LIMIT` it sits just below the smallest limit that pays an exit (about 852,167 at an 800,000 gate), so a limit that pays is never refused. A `gasLimit` below the floor is refused with `ExitGasLimitTooLowError`; one between the floor and about 852,000 completes without processing anything, and a higher one can still process nothing. Leave `gasLimit` unset to use the SDK's default.
+
 ## 4.1.0
 
 ### Minor Changes
