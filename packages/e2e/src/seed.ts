@@ -8,16 +8,16 @@
  *
  * Three phases, in order:
  *
- * 1. The admin account tops up L1 ETH, L2 native gas, POL for the staking
- *    and Plasma keys, legacy MATIC for the `staking` keys, and POL for
+ * 1. The admin account tops up L1 ETH, L2 native gas, POL for the staking,
+ *    example and Plasma keys, legacy MATIC for the `staking` keys, and POL for
  *    validator 1's owner key when the devnet provides it. All admin sends
  *    share one nonce stream, so they are signed with consecutive nonces and
  *    awaited together.
  * 2. Each key mints its own Dummy ERC-20 / ERC-721 / ERC-1155 on L1 (the
  *    pos-portal Dummy tokens let any account mint). Keys run in parallel,
  *    each on its own nonce stream.
- * 3. The adapter-parity keys bridge a small ERC-20 amount to L2 with a real
- *    `depositFor`, because their tests start from an L2 balance.
+ * 3. The adapter-parity and example keys bridge a small ERC-20 amount to L2
+ *    with a real `depositFor`, because their tests start from an L2 balance.
  */
 import type { Address, Chain, Hash, PrivateKeyAccount, PublicClient, WalletClient } from 'viem';
 
@@ -66,6 +66,8 @@ const ERC1155_TOKEN_ID = 1n;
 const MIN_ERC1155 = 10n;
 const MIN_CHILD_ERC20 = 1_000_000n;
 const POLLING_INTERVAL_MS = 250;
+// Suites whose tests start from a Dummy ERC-20 balance on L2.
+const BRIDGED_SUITES: Suite[] = ['adapter-parity', 'examples'];
 
 interface Chains {
   l1: { chain: Chain; public: PublicClient };
@@ -183,7 +185,7 @@ async function fundFromAdmin(chains: Chains, log: (line: string) => void): Promi
       );
       log(`${suite}/${adapter}: admin sends 10 native on L2`);
     }
-    if (suite.startsWith('staking')) {
+    if (suite.startsWith('staking') || suite === 'examples') {
       await topUpToken({
         token: addresses.PolToken,
         to: address,
@@ -344,18 +346,20 @@ async function mintTokens({
   return hashes.length;
 }
 
-/** Phase 3: bridge a small ERC-20 balance to L2 for one adapter-parity key. */
+/** Phase 3: bridge a small ERC-20 balance to L2 for one key of a suite that starts from one. */
 async function bridgeErc20ToChild({
   chains,
+  suite,
   adapter,
   log
 }: {
   chains: Chains;
+  suite: Suite;
   adapter: AdapterName;
   log: (line: string) => void;
 }): Promise<number> {
   const { addresses, tokens } = getTestEnv().E2E_ADDRESSES_JSON;
-  const account = keyFor({ suite: 'adapter-parity', adapter });
+  const account = keyFor({ suite, adapter });
   const readChild = () =>
     chains.l2.public.readContract({
       address: tokens.child.erc20,
@@ -376,7 +380,7 @@ async function bridgeErc20ToChild({
   await waitAll({
     client: chains.l1.public,
     hashes: [approve],
-    label: `adapter-parity/${adapter} approve`
+    label: `${suite}/${adapter} approve`
   });
   const deposit = await wallet.writeContract({
     address: addresses.RootChainManager,
@@ -391,17 +395,17 @@ async function bridgeErc20ToChild({
   await waitAll({
     client: chains.l1.public,
     hashes: [deposit],
-    label: `adapter-parity/${adapter} deposit`
+    label: `${suite}/${adapter} deposit`
   });
   log(
-    `adapter-parity/${adapter}: deposited ${MIN_CHILD_ERC20.toString()} DummyERC20, waiting for state sync`
+    `${suite}/${adapter}: deposited ${MIN_CHILD_ERC20.toString()} DummyERC20, waiting for state sync`
   );
 
   await pollUntil({
     fn: async () => ((await readChild()) >= MIN_CHILD_ERC20 ? true : undefined),
     pollMs: 2_000,
     timeoutMs: 180_000,
-    label: `adapter-parity/${adapter} child DummyERC20 balance after state sync`
+    label: `${suite}/${adapter} child DummyERC20 balance after state sync`
   });
   return 2;
 }
@@ -422,7 +426,9 @@ export async function seed({ log }: { log: (line: string) => void }): Promise<Se
   );
 
   const bridgeSends = await Promise.all(
-    ADAPTERS.map((adapter) => bridgeErc20ToChild({ chains, adapter, log }))
+    BRIDGED_SUITES.flatMap((suite) =>
+      ADAPTERS.map((adapter) => bridgeErc20ToChild({ chains, suite, adapter, log }))
+    )
   );
 
   const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);

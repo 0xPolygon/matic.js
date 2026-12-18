@@ -29,6 +29,16 @@
  * `assertEthersImportsStayInAdapterEntries` fails the run at config time,
  * before any test, if any other built file imports `ethers`.
  *
+ * # The example programs
+ *
+ * `exampleRedirects` is what lets the programs in `packages/maticjs/examples/`
+ * run on the devnet without a change to any of them (see `src/run-example.ts`).
+ * It applies only to files under that directory, and has three rules: the
+ * client entries resolve to shims that add the devnet's addresses and chain
+ * ids, `viem/chains` resolves to the devnet's chains, and a placeholder
+ * literal becomes a read of a variable the test sets. Everything else an
+ * example imports resolves as the tests' own imports do.
+ *
  * # Run order and timeouts
  *
  * Files run one at a time (`fileParallelism: false`) in a fixed order. Rows
@@ -47,6 +57,8 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { BaseSequencer } from 'vitest/node';
 
+import { EXAMPLES_DIR, fillPlaceholders } from './src/example-source.ts';
+
 const FILE_ORDER = [
   'tx-result.e2e.test.ts',
   'bigint-roundtrip.e2e.test.ts',
@@ -56,6 +68,7 @@ const FILE_ORDER = [
   'bridge-erc1155.e2e.test.ts',
   'bridge-ether.e2e.test.ts',
   'plasma-erc20.e2e.test.ts',
+  'examples-bridge.e2e.test.ts',
   'staking-writes.e2e.test.ts',
   'staking-delegation.e2e.test.ts',
   'staking-validator.e2e.test.ts'
@@ -148,8 +161,43 @@ function consumerPeerResolution(): Plugin {
   };
 }
 
+const exampleEntry = (name: string) =>
+  fileURLToPath(new URL(`./src/example-entry/${name}.ts`, import.meta.url));
+
+const EXAMPLE_SHIMS: Record<string, string> = {
+  '@polygonlabs/maticjs': exampleEntry('pos'),
+  '@polygonlabs/maticjs/plasma': exampleEntry('plasma'),
+  '@polygonlabs/maticjs/staking': exampleEntry('staking'),
+  'viem/chains': exampleEntry('chains')
+};
+
+function exampleRedirects(): Plugin {
+  const ethersV5Examples = `${EXAMPLES_DIR}ethers-v5${sep}`;
+  return {
+    name: 'maticjs-e2e-example-redirects',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (!importer?.startsWith(EXAMPLES_DIR)) return null;
+      const shim = EXAMPLE_SHIMS[source];
+      if (shim !== undefined) return shim;
+      // Any other entry of the SDK is the built one, as the tests import it.
+      if (source.startsWith('@polygonlabs/maticjs/')) {
+        return { id: resolveHere(source), external: true };
+      }
+      // The ethers v5 example imports the ethers 5 API.
+      if (importer.startsWith(ethersV5Examples) && /^ethers(\/.*)?$/.test(source)) {
+        return { id: resolveHere(`ethers-v5${source.slice('ethers'.length)}`), external: true };
+      }
+      return null;
+    },
+    transform(code, id) {
+      return id.startsWith(EXAMPLES_DIR) ? { code: fillPlaceholders(code), map: null } : null;
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [consumerPeerResolution()],
+  plugins: [exampleRedirects(), consumerPeerResolution()],
   test: {
     include: ['test/**/*.e2e.test.ts'],
     pool: 'forks',

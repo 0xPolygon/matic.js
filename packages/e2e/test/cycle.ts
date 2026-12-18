@@ -68,7 +68,7 @@ export function initPos(row: AdapterRow): Promise<POSClient> {
  * viem, not taken from the address JSON: the registry is what the deposit
  * manager and the withdraw manager consult, so it cannot be stale.
  */
-async function plasmaAddresses(): Promise<PlasmaAddresses> {
+export async function plasmaAddresses(): Promise<PlasmaAddresses> {
   const { addresses } = getTestEnv().E2E_ADDRESSES_JSON;
   const PlasmaERC20Predicate = await readers().l1.readContract({
     address: addresses.PlasmaRegistry,

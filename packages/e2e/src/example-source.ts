@@ -1,0 +1,35 @@
+/**
+ * How the example programs under `packages/maticjs/examples/` are prepared for
+ * the devnet. The files on disk never change; `vitest.e2e.config.ts` applies
+ * these rules when an example is imported, and `run-example.ts` fills in the
+ * values.
+ *
+ * Each example tells its reader to supply an address or a hash with a literal
+ * such as `'0x<address of the token on Ethereum>'`. Here that literal becomes a
+ * read of one environment variable per placeholder text, and an unset variable
+ * throws, so an example that names a value the test did not supply fails at once
+ * with the text it asked for.
+ */
+import { fileURLToPath } from 'node:url';
+
+/** The examples directory, with a trailing separator so a prefix test cannot match a sibling. */
+export const EXAMPLES_DIR = fileURLToPath(new URL('../../maticjs/examples/', import.meta.url));
+
+/** The environment variable that carries the devnet value for a placeholder's text. */
+export function placeholderEnvName(text: string): string {
+  return `E2E_FILL_${text
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')}`;
+}
+
+const PLACEHOLDER = /(['"])0x<([^<>'"\n]+)>\1/g;
+
+/** Replace every `'0x<text>'` literal with a read of its variable that throws when unset. */
+export function fillPlaceholders(code: string): string {
+  return code.replace(PLACEHOLDER, (_literal, _quote: string, text: string) => {
+    const name = JSON.stringify(placeholderEnvName(text));
+    const message = JSON.stringify(`no devnet value for placeholder "${text}"`);
+    return `(process.env[${name}] || (() => { throw new Error(${message}); })())`;
+  });
+}

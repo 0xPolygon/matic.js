@@ -27,7 +27,9 @@ export const SUITES = [
   'staking-delegation',
   // Last, so adding it leaves every earlier key's slot index (and the ERC-721
   // id range derived from it) where it was.
-  'plasma-erc20'
+  'plasma-erc20',
+  // The programs in packages/maticjs/examples, run by test/examples-*.e2e.test.ts.
+  'examples'
 ] as const;
 
 export const ADAPTERS = ['viem', 'ethers-v5', 'ethers-v6'] as const;
