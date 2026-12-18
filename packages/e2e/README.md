@@ -54,11 +54,11 @@ Pass the same `KURTOSIS_ENCLAVE` to every harness command you run by hand (`up`,
 
 ### How long a run takes
 
-Expect about 38 minutes from a cold start, most of it quiet:
+Measured on a fresh devnet, a run takes about 53 minutes from a cold start (48 minutes for `pnpm run e2e` alone), most of it quiet. A second run on the same devnet took 42 minutes for `pnpm run e2e`. The parts of a fresh run:
 
 - about 4 minutes for `kurtosis run` to boot the two-validator devnet;
 - about 4 minutes for the SDK build, `up` (waiting for L2 block 256 and the first checkpoint) and `seed`;
-- about 30 minutes for the tests. The Plasma file takes about 3 of them (see below). The validator file takes about 12 of them, mostly the liveness watch of at least 60 seconds after each of its eight groups of writes. The delegation file takes about 5, because validator 1 now shares each checkpoint's reward with validator 2, so its delegators' rewards take longer to pass `minAmount`.
+- about 44 minutes for the tests. The Plasma file takes about 3 of them (see below). The two examples files take about 11 of them, nearly all in `examples-bridge.e2e.test.ts`, whose programs wait for state sync and checkpoints as a reader's would. The validator file takes about 13 of them, mostly the liveness watch of at least 60 seconds after each of its eight groups of writes. The delegation file takes about 5, because validator 1 now shares each checkpoint's reward with validator 2, so its delegators' rewards take longer to pass `minAmount`.
 
 Each bridge and staking cycle waits for state sync or a checkpoint, and takes 90 to 180 seconds with nothing printed in between. Long silences are normal. Every wait has a hard cap and fails with the condition it was waiting for, so a stuck devnet does not hang the run.
 
@@ -66,10 +66,11 @@ Each bridge and staking cycle waits for state sync or a checkpoint, and takes 90
 
 A passing run reports some skipped tests. They are expected:
 
+- `erc721-deposit.ts` and `deposit-replay.ts` in `examples-bridge.e2e.test.ts`, on a devnet that has already run the examples. DummyERC721 #42 can be deposited once per devnet, and its deposit fails on L2 by design (see below), so a second run has nothing to deposit and the skip message says to boot a fresh devnet. CI boots a fresh devnet every run, so both run there.
 - The GATED row in `staking-validator.e2e.test.ts` (`updateSigner`). It reverts until 100 epochs after a validator's stake, about 40 minutes on the devnet; see `STAKING-COVERAGE.md`.
 - In snapshot mode only, every row in `staking-validator.e2e.test.ts`. The validator 1 rows sign with validator 1's owner key, which `up` reads from the kurtosis enclave, and a restored snapshot has no enclave to read it from. The node-less validator rows need the two-validator devnet of `kurtosis-params.yml`, and the published snapshot has one validator.
 
-`kurtosis-params.yml` selects an anvil L1, which boots faster than the default geth and lighthouse L1, and two validators, each with its own bor and heimdall node. The second validator is what lets `staking-validator.e2e.test.ts` register and unstake validators of its own: on a one-validator devnet, registering a validator with no node behind it halts block production. Validator 1 is an archive node, as in kurtosis-pos's default config, and the harness reads L2 and heimdall from validator 1's nodes. `up` waits for the devnet to be ready, so you can start `pnpm run e2e` as soon as `kurtosis run` returns.
+`kurtosis-params.yml` selects an anvil L1, which boots faster than the default geth and lighthouse L1 and runs the Amsterdam gas schedule, and two validators, each with its own bor and heimdall node. The second validator is what lets `staking-validator.e2e.test.ts` register and unstake validators of its own: on a one-validator devnet, registering a validator with no node behind it halts block production. Validator 1 is an archive node, as in kurtosis-pos's default config, and the harness reads L2 and heimdall from validator 1's nodes. `up` waits for the devnet to be ready, so you can start `pnpm run e2e` as soon as `kurtosis run` returns.
 
 Teardown is opt-in, and `down` never removes a devnet this run did not boot. `up` records the UUID of the enclave it read and whether `.github/scripts/e2e-setup.sh` booted it in this run (the script exports `E2E_DEVNET_CREATED_BY_HARNESS=1` when it does) or `up` attached to one already running. `down`, run directly or through `--down`, removes exactly the recorded enclave in the first case and refuses in the second, printing the `kurtosis enclave rm` command instead: on a shared engine, an enclave named `pos` may be another session's. If you booted a devnet for this run alone and want `--down` to remove it, export `E2E_DEVNET_CREATED_BY_HARNESS=1` before `pnpm run e2e -- --down`. The kurtosis engine you started with `kurtosis run` keeps running; stop it with `kurtosis engine stop` when you no longer need it.
 
@@ -82,6 +83,12 @@ From the Uburu hard fork (bor v2.11.0, enabled at block 128 by kurtosis-pos v1.4
 `bridge-erc721.e2e.test.ts` records both sides of this. Its first row deposits one token under the limit the devnet boots with and asserts that L2 commits the record as failed and that the child token never appears. The deposit-and-exit cycle after it raises the limit to 500,000 as the devnet admin, who owns the oracle, and restores it when the cycle ends, pass or fail; kurtosis-pos's own e2e does the same (pos-e2e #132). Every other file runs under the limit the devnet boots with.
 
 The first row also asserts that the SDK's `getDepositStatus` answers `delivery-failed`, with the state id and receiver the e2e decodes itself from the L1 `StateSynced` log. The next rows go through the SDK's `prepareReplayDeposit` and `replayDeposit`: the replay is sent from the depositor's own wallet at the limit the devnet boots with, with no admin key and no oracle raise, and the rows assert the status flips to deposited and the token appears on L2. A last row replays the now-delivered deposit again and asserts the SDK rejects it with `DepositNotReplayableError` without sending a transaction.
+
+### The example programs
+
+`examples-bridge.e2e.test.ts` and `examples-staking.e2e.test.ts` run every program in `packages/maticjs/examples` that sends a transaction, as written, and read what each one did from the chain with plain viem. The vitest config points an example's imports of the client entries at the devnet's addresses and chain ids and fills its `0x<...>` placeholders, so the file a reader runs and the file the tier runs are the same. A guard test fails when an example says it sends and neither a test runs it nor `NOT_RUN` in `examples-staking.e2e.test.ts` names it, with the reason.
+
+The devnet runs the legacy Plasma `WithdrawManager` (kurtosis-pos `dbdc77d`, v1.4.9, which builds pos-contracts `anvil-pos` at `d96d5929`). It has no `PROCESS_EXIT_GAS_LIMIT` and never logs `ProcessExitsGasLimitReached`, so `receipt.exits.stops` is always empty here and only `exits.processed` can be checked. The `plasma-process-exits.ts` row therefore asserts that the example prints its no-gas-stop line, that `exits.processed` contains the harness's own exit, and that the burn reads exited. The upgraded contract's paths are covered outside this tier: by the SDK's unit tests on the real viem and ethers adapters, and by `tests/fixtures/plasma/process-exits-gas-gate-fork-receipt.json`, a real receipt of a stop that pins how it decodes. The stops branch of `plasma-process-exits.ts` cannot be reached with the example's default gas on any contract: the SDK's default of 1,100,000 pays, and a stop needs a starved gas limit that the example never sets.
 
 ### Plasma ERC-20 and the shared exit queue
 
@@ -132,6 +139,7 @@ They are public by construction. Never fund one on a real network. There is one 
 | `bridge-erc1155` | `bridge-erc1155.e2e.test.ts` |
 | `bridge-ether` | `bridge-ether.e2e.test.ts` |
 | `plasma-erc20` | `plasma-erc20.e2e.test.ts` |
+| `examples` | `examples-bridge.e2e.test.ts`, `examples-staking.e2e.test.ts` |
 | `staking` | `staking-writes.e2e.test.ts` |
 | `staking-delegation` | `staking-delegation.e2e.test.ts` |
 
@@ -144,12 +152,12 @@ The same file also registers six validators of its own, one per adapter for each
 `seed` funds them from the kurtosis-pos admin account, whose key is public devnet material documented by kurtosis-pos. It checks each balance first and only sends when a balance is short, so running it twice sends nothing the second time. Per key it ensures:
 
 - at least 5 ETH on L1 and 5 of the native token on L2 (the admin sends 10);
-- for the staking suites, at least 200 POL (the admin sends 500);
+- for the staking and `examples` suites, at least 200 POL (the admin sends 500);
 - for the `plasma-erc20` keys, at least 1 POL (the admin sends 5), which the Plasma deposit pulls;
 - for the `staking` keys, at least 50 MATIC (the admin sends 100), for `delegateMatic`;
 - for validator 1's owner key, at least 10 POL (the admin sends 50), for `restake`;
 - at least 1 DummyERC20 (it mints 2), one DummyERC721 and 10 of DummyERC1155 id 1 on L1, minted by the key itself (the devnet's Dummy tokens let any account mint);
-- for the `adapter-parity` keys, a small DummyERC20 balance on L2, bridged with a real deposit.
+- for the `adapter-parity` and `examples` keys, a small DummyERC20 balance on L2, bridged with a real deposit.
 
 ## Which SDK build the tests use
 
@@ -159,7 +167,7 @@ The built adapters import their web3 library by its bare name. Both `/ethers-v5`
 
 ## What lives here, and what does not
 
-Here: tests that need a real chain. These are bridge deposits and exits for ERC-20, ERC-721, ERC-1155 and ether through all three adapters, the Plasma ERC-20 deposit and exit, staking writes, and transaction-result behaviour on a real node.
+Here: tests that need a real chain. These are bridge deposits and exits for ERC-20, ERC-721, ERC-1155 and ether through all three adapters, the Plasma ERC-20 deposit and exit, staking writes, transaction-result behaviour on a real node, and the example programs that send transactions.
 
 Not here:
 
