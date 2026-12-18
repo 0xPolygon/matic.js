@@ -45,9 +45,9 @@
  *
  * Files run one at a time (`fileParallelism: false`) in a fixed order. Rows
  * inside a file may run concurrently: each (suite × adapter) has its own key.
- * The validator file runs last because its writes act on the devnet's only
- * validator: if one ever stopped block production, every file after it
- * would fail too.
+ * The two files that register a validator with no node behind it run last,
+ * `staking-validator` and then `examples-staking`: if one ever stopped block
+ * production or checkpoints, every file after it would fail too.
  */
 import type { Plugin } from 'vitest/config';
 import type { TestSpecification } from 'vitest/node';
@@ -73,7 +73,8 @@ const FILE_ORDER = [
   'examples-bridge.e2e.test.ts',
   'staking-writes.e2e.test.ts',
   'staking-delegation.e2e.test.ts',
-  'staking-validator.e2e.test.ts'
+  'staking-validator.e2e.test.ts',
+  'examples-staking.e2e.test.ts'
 ];
 
 class ExplicitOrderSequencer extends BaseSequencer {
