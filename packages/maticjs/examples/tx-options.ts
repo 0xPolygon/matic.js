@@ -1,4 +1,4 @@
-// Sends a transaction with a fee limit and a gas limit of your own, and reads at a chosen block.
+// Sends a transaction with fee limits of your own, and reads at a chosen block.
 // Sends transactions: it needs a funded wallet, so it is compiled and not run.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
@@ -28,10 +28,11 @@ const token = pos.parent.erc20('0x<address of the token on Ethereum>');
 
 // The last argument of a method that sends is its TxOptions. Leave out what you do not
 // need: the SDK estimates the gas limit and the viem client sets the fees and the nonce.
+// A fixed gasLimit must cover the operation's real cost, which changes with network upgrades,
+// so this call leaves it to the SDK's estimate.
 const approval = await token.approve(1_000_000n, {
   maxFeePerGas: 60n * 10n ** 9n, // wei per gas: 60 gwei
-  maxPriorityFeePerGas: 2n * 10n ** 9n, // 2 gwei
-  gasLimit: 120_000n
+  maxPriorityFeePerGas: 2n * 10n ** 9n // 2 gwei
 });
 console.log('approval sent:', approval.hash);
 await approval.confirmed();

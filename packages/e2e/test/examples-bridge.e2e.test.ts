@@ -8,7 +8,8 @@ import type { Address, Hash, TransactionReceipt } from 'viem';
  * Each row runs one example as a program and then reads its effect on the chain
  * with plain viem, not from what the example printed: an example that prints
  * success and moves nothing fails here. Where a row needs a hash, it takes it
- * from a line the previous example printed, as a reader would. The examples run
+ * from a line an example printed, as a reader would, or from a burn the harness
+ * made up front (group B and the Plasma exit). The examples run
  * one after another, because they share a key and one process environment.
  *
  * The three groups are the deposits (A), the PoS withdrawals (B) and Plasma
@@ -32,8 +33,6 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { PlasmaClient } from '@polygonlabs/maticjs/plasma';
-
-import { TransactionRevertedError } from '@polygonlabs/maticjs';
 
 import { buildAdapters, devnetChains, VIEM_POLLING_INTERVAL_MS } from '../src/adapters.ts';
 import { dummyErc1155Abi, dummyErc721Abi } from '../src/devnet-abis.ts';
@@ -107,6 +106,11 @@ function printedHashes({ logs, prefix }: { logs: string[]; prefix: string }): Ha
     .filter((line) => line.startsWith(prefix))
     .map((line) => line.slice(prefix.length).trim())
     .filter((value) => isHash(value));
+}
+
+/** A transaction hash the SDK returned as a string, narrowed rather than cast. */
+function hashOf(value: string): Hash {
+  return isHash(value) ? value : expect.fail('not a transaction hash: ' + value);
 }
 
 /** The viem key's own wallet, for the setup the examples assume (minting, resetting an allowance). */
@@ -304,45 +308,29 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
     }
     expect(await allowance()).equals(0n);
 
-    // The example caps the gas limit at 120,000. An ERC-20 approval costs about 128,000 on this
-    // devnet's L1 (the Dummy tokens and POL alike), so the transaction is mined with the limit
-    // the example set and runs out of gas, and the example's own wait for it rejects.
-    const logs: string[] = [];
-    const failure = await runExample({
+    // The allowance is 0 here: the approval is a reader's first, a write to an empty storage slot,
+    // and the SDK's own gas estimate has to cover it.
+    const { logs } = await runExample({
       file: 'tx-options.ts',
       key: KEY,
       fill: { 'address of the token on Ethereum': token }
-    }).then(
-      (output) => {
-        logs.push(...output.logs);
-        return undefined;
-      },
-      (err: unknown) => err
-    );
-    expect(logs, 'the example finished; on this devnet it does not').deep.equals([]);
-    expect(
-      TransactionRevertedError.has(failure),
-      'the example failed with a reverted transaction'
-    ).equals(true);
+    });
 
-    // What the example passed as TxOptions is what the chain mined.
-    const hash = TransactionRevertedError.find(failure)?.info.receipt.transactionHash;
-    if (hash === undefined || !isHash(hash))
-      expect.fail('the reverted receipt names no transaction');
+    // What the example passed as TxOptions is what the chain mined, and the approval took effect.
+    const hash = printedHash({ logs, prefix: 'approval sent:' });
     const sent = await l1.getTransaction({ hash });
     expect(isAddressEqual(sent.from, address)).equals(true);
     expect(sent.to === null ? undefined : isAddressEqual(sent.to, token)).equals(true);
-    expect(sent).property('gas').equals(120_000n);
     expect(sent)
       .property('maxFeePerGas')
       .equals(60n * 10n ** 9n);
     expect(sent)
       .property('maxPriorityFeePerGas')
       .equals(2n * 10n ** 9n);
-    const receipt = await l1.getTransactionReceipt({ hash });
-    expect(receipt).property('status').equals('reverted');
-    expect(receipt).property('gasUsed').equals(120_000n);
-    expect(await allowance(), 'allowance after the reverted approval').equals(0n);
+    expect(await l1.getTransactionReceipt({ hash }))
+      .property('status')
+      .equals('success');
+    expect(await allowance()).equals(1_000_000n);
   });
 
   // Token #42 can be deposited once per devnet, and the deposit fails on L2 by
@@ -439,10 +427,10 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
     const { address } = keyFor(KEY);
     // This example and the next one deposit 10 of id 1 between them.
     await ensureErc1155({ id: 1n, atLeast: 10n });
-    const balance = (client: typeof l1, token: Address) =>
+    const balance = ({ client, token }: { client: typeof l1; token: Address }) =>
       erc1155BalanceOf({ client, token, owner: address, id: 1n });
-    const l1Before = await balance(l1, tokens.root.erc1155);
-    const l2Before = await balance(l2, tokens.child.erc1155);
+    const l1Before = await balance({ client: l1, token: tokens.root.erc1155 });
+    const l2Before = await balance({ client: l2, token: tokens.child.erc1155 });
 
     const { logs } = await runExample({
       file: 'erc1155-deposit.ts',
@@ -454,9 +442,9 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
     expect(await l1.getTransactionReceipt({ hash: deposit }))
       .property('status')
       .equals('success');
-    expect(await balance(l1, tokens.root.erc1155)).equals(l1Before - 5n);
+    expect(await balance({ client: l1, token: tokens.root.erc1155 })).equals(l1Before - 5n);
     await waitForStateSync({
-      read: () => balance(l2, tokens.child.erc1155),
+      read: () => balance({ client: l2, token: tokens.child.erc1155 }),
       done: (value) => value === l2Before + 5n,
       label: 'erc1155-deposit.ts tokens on L2'
     });
@@ -478,15 +466,15 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
     const { address } = keyFor(KEY);
     await ensureErc1155({ id: 1n, atLeast: 5n });
     await ensureErc1155({ id: 2n, atLeast: 3n });
-    const balance = (client: typeof l1, token: Address, id: bigint) =>
+    const balance = ({ client, token, id }: { client: typeof l1; token: Address; id: bigint }) =>
       erc1155BalanceOf({ client, token, owner: address, id });
     const l1Before = [
-      await balance(l1, tokens.root.erc1155, 1n),
-      await balance(l1, tokens.root.erc1155, 2n)
+      await balance({ client: l1, token: tokens.root.erc1155, id: 1n }),
+      await balance({ client: l1, token: tokens.root.erc1155, id: 2n })
     ];
     const l2Before = [
-      await balance(l2, tokens.child.erc1155, 1n),
-      await balance(l2, tokens.child.erc1155, 2n)
+      await balance({ client: l2, token: tokens.child.erc1155, id: 1n }),
+      await balance({ client: l2, token: tokens.child.erc1155, id: 2n })
     ];
 
     const { logs } = await runExample({
@@ -499,13 +487,17 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
     expect(await l1.getTransactionReceipt({ hash: deposit }))
       .property('status')
       .equals('success');
-    expect(await balance(l1, tokens.root.erc1155, 1n)).equals((l1Before[0] ?? 0n) - 5n);
-    expect(await balance(l1, tokens.root.erc1155, 2n)).equals((l1Before[1] ?? 0n) - 3n);
+    expect(await balance({ client: l1, token: tokens.root.erc1155, id: 1n })).equals(
+      (l1Before[0] ?? 0n) - 5n
+    );
+    expect(await balance({ client: l1, token: tokens.root.erc1155, id: 2n })).equals(
+      (l1Before[1] ?? 0n) - 3n
+    );
     // Wait for both ids to arrive, so the transfer below has its tokens on L2.
     await waitForStateSync({
       read: async () => [
-        await balance(l2, tokens.child.erc1155, 1n),
-        await balance(l2, tokens.child.erc1155, 2n)
+        await balance({ client: l2, token: tokens.child.erc1155, id: 1n }),
+        await balance({ client: l2, token: tokens.child.erc1155, id: 2n })
       ],
       done: ([one, two]) => one === (l2Before[0] ?? 0n) + 5n && two === (l2Before[1] ?? 0n) + 3n,
       label: 'erc1155-deposit-many.ts tokens on L2'
@@ -544,7 +536,7 @@ describe('examples: PoS bridge deposits', { timeout: CYCLE_TIMEOUT_MS }, () => {
 describe('examples: PoS withdrawals', { timeout: CYCLE_TIMEOUT_MS }, () => {
   // One burn per example that completes an existing withdrawal, made up front so a
   // single checkpoint wait covers all of them. The viem key sends three, in order.
-  const burns = {} as Record<
+  let burns!: Record<
     'withdraw-complete' | 'advanced-exit' | 'catch-error' | 'ethers-v6' | 'ethers-v5',
     Hash
   >;
@@ -556,7 +548,7 @@ describe('examples: PoS withdrawals', { timeout: CYCLE_TIMEOUT_MS }, () => {
       const receipt = await confirmSuccess(
         await pos.child.erc20(tokens.child.erc20).startWithdraw(BURN_AMOUNT)
       );
-      return receipt.transactionHash as Hash;
+      return hashOf(receipt.transactionHash);
     };
     const { l2 } = readers();
     const l2Balance = await erc20BalanceOf({
@@ -578,13 +570,13 @@ describe('examples: PoS withdrawals', { timeout: CYCLE_TIMEOUT_MS }, () => {
       burn('ethers-v6'),
       burn('ethers-v5')
     ]);
-    [burns['withdraw-complete'], burns['advanced-exit'], burns['catch-error']] = [
-      viem[0] ?? expect.fail('no first burn'),
-      viem[1] ?? expect.fail('no second burn'),
-      viem[2] ?? expect.fail('no third burn')
-    ];
-    burns['ethers-v6'] = v6;
-    burns['ethers-v5'] = v5;
+    burns = {
+      'withdraw-complete': viem[0] ?? expect.fail('no first burn'),
+      'advanced-exit': viem[1] ?? expect.fail('no second burn'),
+      'catch-error': viem[2] ?? expect.fail('no third burn'),
+      'ethers-v6': v6,
+      'ethers-v5': v5
+    };
 
     const pos = await initPos(rowNamed('viem'));
     for (const hash of [...viem, v6, v5]) {
@@ -733,9 +725,9 @@ describe('examples: PoS withdrawals', { timeout: CYCLE_TIMEOUT_MS }, () => {
       const second = await runExample({ file, key: { suite: 'examples', adapter: name }, fill });
       expect(second.logs.some((line) => line.startsWith('exit sent:'))).equals(false);
       expect(
-        second.errors.length,
+        second.errors,
         'what the second run reported: ' + second.errors.join(' | ')
-      ).greaterThan(0);
+      ).not.length(0);
       expect(await nonce(), 'transactions sent by the second run').equals(nonceBefore);
       expect(await l1BalanceOf(address)).equals(l1Before + BURN_AMOUNT);
     });
@@ -812,7 +804,7 @@ describe('examples: Plasma', { timeout: CYCLE_TIMEOUT_MS }, () => {
     const burn = await confirmSuccess(
       await plasma.child.erc20(NATIVE_TOKEN_CONTRACT).startWithdraw(PROCESS_EXITS_AMOUNT)
     );
-    processExitsBurn = burn.transactionHash as Hash;
+    processExitsBurn = hashOf(burn.transactionHash);
   }, CYCLE_TIMEOUT_MS);
 
   it('plasma-withdraw.ts', async () => {
@@ -849,7 +841,7 @@ describe('examples: Plasma', { timeout: CYCLE_TIMEOUT_MS }, () => {
     expect(otherStarts).length(0);
     expect(isAddressEqual(started.args.exitor, address)).equals(true);
     expect(isAddressEqual(started.args.token, addresses.MaticToken)).equals(true);
-    expect(started.args.amount).equals(AMOUNT);
+    expect(started.args).property('amount').equals(AMOUNT);
 
     // Later runs read the status and do the step it asks for: the payout, once the
     // exit window has ended. The devnet's window is one second, so one wait is enough.
@@ -889,7 +881,7 @@ describe('examples: Plasma', { timeout: CYCLE_TIMEOUT_MS }, () => {
     // The harness's own exit: confirmed now, after plasma-withdraw.ts has been paid.
     await waitForCheckpointed(processExitsBurn);
     const confirm = await confirmSuccess(await pol().confirmWithdraw(processExitsBurn));
-    const confirmTxHash = confirm.transactionHash as Hash;
+    const confirmTxHash = hashOf(confirm.transactionHash);
     const [started, ...otherStarts] = startedIn(
       await l1.getTransactionReceipt({ hash: confirmTxHash })
     );
@@ -897,7 +889,7 @@ describe('examples: Plasma', { timeout: CYCLE_TIMEOUT_MS }, () => {
     expect(otherStarts).length(0);
     expect(isAddressEqual(started.args.exitor, address)).equals(true);
     expect(isAddressEqual(started.args.token, addresses.MaticToken)).equals(true);
-    expect(started.args.amount).equals(PROCESS_EXITS_AMOUNT);
+    expect(started.args).property('amount').equals(PROCESS_EXITS_AMOUNT);
     const exitId = started.args.exitId;
 
     const ready = await waitForExitable({
@@ -939,9 +931,7 @@ describe('examples: Plasma', { timeout: CYCLE_TIMEOUT_MS }, () => {
       ),
       "the Withdraw logs of the example's transaction contain exit " + exitId.toString()
     ).equals(true);
-    expect(paid.length, 'exits paid on chain, against the count the example printed').equals(
-      printedCount
-    );
+    expect(paid, 'exits paid on chain, against the count the example printed').length(printedCount);
 
     expect(
       await pol().getWithdrawStatus({ burnTxHash: processExitsBurn, confirmTxHash })
