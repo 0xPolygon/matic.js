@@ -13,7 +13,7 @@ import { createPublicClient, createWalletClient, http } from 'viem';
 import { expect } from 'vitest';
 
 import type { Receipt, TxResult } from '@polygonlabs/maticjs';
-import type { PlasmaAddresses, PlasmaWithdrawStatus } from '@polygonlabs/maticjs/plasma';
+import type { PlasmaWithdrawStatus } from '@polygonlabs/maticjs/plasma';
 
 import { BurnTxNotCheckpointedError, POSClient } from '@polygonlabs/maticjs';
 import { PlasmaClient } from '@polygonlabs/maticjs/plasma';
@@ -22,13 +22,9 @@ import type { AdapterRow } from '../src/adapters.ts';
 import type { AdapterName, Suite } from '../src/keys.ts';
 
 import { devnetChains, VIEM_POLLING_INTERVAL_MS } from '../src/adapters.ts';
-import {
-  approvalForAllAbi,
-  dummyErc1155Abi,
-  erc20Abi,
-  plasmaRegistryAbi
-} from '../src/devnet-abis.ts';
+import { approvalForAllAbi, dummyErc1155Abi, erc20Abi } from '../src/devnet-abis.ts';
 import { keyFor } from '../src/keys.ts';
+import { plasmaAddresses } from '../src/plasma-addresses.ts';
 import { getTestEnv } from '../src/test-env.ts';
 import { pollUntil } from '../src/wait.ts';
 
@@ -60,30 +56,6 @@ export function initPos(row: AdapterRow): Promise<POSClient> {
     parent: row.parent,
     child: row.child
   });
-}
-
-/**
- * The seven addresses a `PlasmaClient` needs, from the devnet env plus the
- * live ERC-20 predicate. The predicate is read from `Registry` with plain
- * viem, not taken from the address JSON: the registry is what the deposit
- * manager and the withdraw manager consult, so it cannot be stale.
- */
-export async function plasmaAddresses(): Promise<PlasmaAddresses> {
-  const { addresses } = getTestEnv().E2E_ADDRESSES_JSON;
-  const PlasmaERC20Predicate = await readers().l1.readContract({
-    address: addresses.PlasmaRegistry,
-    abi: plasmaRegistryAbi,
-    functionName: 'erc20Predicate'
-  });
-  return {
-    RootChain: addresses.RootChain,
-    DepositManager: addresses.DepositManager,
-    WithdrawManager: addresses.WithdrawManager,
-    PlasmaERC20Predicate,
-    ExitNFT: addresses.ExitNFT,
-    MaticToken: addresses.MaticToken,
-    PolToken: addresses.PolToken
-  };
 }
 
 /**
@@ -131,10 +103,9 @@ export async function waitForExitable({
       label: `exit window: ${label} to read ready-to-process or exited`
     });
   } catch (err) {
-    throw new Error(
-      `${err instanceof Error ? err.message : String(err)} (last status ${last})`,
-      { cause: err }
-    );
+    throw new Error(`${err instanceof Error ? err.message : String(err)} (last status ${last})`, {
+      cause: err
+    });
   }
 }
 

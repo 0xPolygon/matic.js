@@ -7,7 +7,7 @@
  * success and moves nothing fails here. The examples run one after another,
  * because they share one key and one process environment.
  */
-import { isHash } from 'viem';
+import { isAddressEqual, isHash } from 'viem';
 import { describe, expect, it } from 'vitest';
 
 import { keyFor } from '../src/keys.ts';
@@ -45,7 +45,7 @@ describe('examples: PoS bridge', { timeout: CYCLE_TIMEOUT_MS }, () => {
     }
     const receipt = await l1.getTransactionReceipt({ hash });
     expect(receipt).property('status').equals('success');
-    expect(receipt.from.toLowerCase()).equals(address.toLowerCase());
+    expect(isAddressEqual(receipt.from, address)).equals(true);
 
     expect(await erc20BalanceOf({ client: l1, token: tokens.root.erc20, owner: address })).equals(
       l1Before - 1_000_000n

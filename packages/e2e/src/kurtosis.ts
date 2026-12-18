@@ -71,7 +71,7 @@ const ContractAddressesArtifactSchema = z.object({
     StakeManagerProxy: AddressSchema,
     // The Plasma bridge. The ERC-20 predicate is deliberately absent: the
     // JSON also lists one, but the tests read the live one from `Registry`
-    // (see `plasmaAddresses` in test/cycle.ts), the address a deposit and an
+    // (see `plasmaAddresses` in src/plasma-addresses.ts), the address a deposit and an
     // exit actually go through.
     DepositManagerProxy: AddressSchema,
     WithdrawManagerProxy: AddressSchema,

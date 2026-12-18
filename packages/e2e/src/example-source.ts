@@ -27,9 +27,14 @@ const PLACEHOLDER = /(['"])0x<([^<>'"\n]+)>\1/g;
 
 /** Replace every `'0x<text>'` literal with a read of its variable that throws when unset. */
 export function fillPlaceholders(code: string): string {
-  return code.replace(PLACEHOLDER, (_literal, _quote: string, text: string) => {
+  const filled = code.replace(PLACEHOLDER, (_literal, _quote: string, text: string) => {
     const name = JSON.stringify(placeholderEnvName(text));
     const message = JSON.stringify(`no devnet value for placeholder "${text}"`);
     return `(process.env[${name}] || (() => { throw new Error(${message}); })())`;
   });
+  // A placeholder in another literal form (a template, a split string) would reach the SDK as a literal.
+  if (/0x<[^>\n]*>/.test(filled)) {
+    throw new Error('an example holds a 0x<...> placeholder in a form the harness does not fill');
+  }
+  return filled;
 }

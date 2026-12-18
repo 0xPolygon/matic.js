@@ -42,12 +42,15 @@ export async function runExample({
   file,
   key,
   env = {},
-  fill = {}
+  fill = {},
+  cwd
 }: {
   file: string;
   key: { suite: Suite; adapter: AdapterName };
   env?: Record<string, string>;
   fill?: Record<string, string>;
+  /** The working directory the example runs in, for one that writes files to it. */
+  cwd?: string;
 }): Promise<ExampleOutput> {
   if (running !== undefined) {
     throw new Error(`cannot run example ${file}: ${running} is still running`);
@@ -77,12 +80,15 @@ export async function runExample({
     Object.keys(variables).map((name) => [name, process.env[name]])
   );
 
+  const previousCwd = process.cwd();
   running = file;
   try {
+    if (cwd !== undefined) process.chdir(cwd);
     Object.assign(process.env, variables);
     vi.resetModules();
     await import(/* @vite-ignore */ EXAMPLES_DIR + file);
   } finally {
+    process.chdir(previousCwd);
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

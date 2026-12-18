@@ -167,8 +167,7 @@ const exampleEntry = (name: string) =>
 const EXAMPLE_SHIMS: Record<string, string> = {
   '@polygonlabs/maticjs': exampleEntry('pos'),
   '@polygonlabs/maticjs/plasma': exampleEntry('plasma'),
-  '@polygonlabs/maticjs/staking': exampleEntry('staking'),
-  'viem/chains': exampleEntry('chains')
+  '@polygonlabs/maticjs/staking': exampleEntry('staking')
 };
 
 function exampleRedirects(): Plugin {
@@ -178,11 +177,17 @@ function exampleRedirects(): Plugin {
     enforce: 'pre',
     resolveId(source, importer) {
       if (!importer?.startsWith(EXAMPLES_DIR)) return null;
+      // prepare-and-send.ts sends from its own wallet client, which must be built for the
+      // devnet's chain id; every other example builds its clients for the real chains, and
+      // the SDK's pinned chain ids are what makes that work.
+      if (source === 'viem/chains' && importer === `${EXAMPLES_DIR}prepare-and-send.ts`) {
+        return exampleEntry('chains');
+      }
       const shim = EXAMPLE_SHIMS[source];
       if (shim !== undefined) return shim;
       // Any other entry of the SDK is the built one, as the tests import it.
       if (source.startsWith('@polygonlabs/maticjs/')) {
-        return { id: resolveHere(source), external: true };
+        return resolveHere(source);
       }
       // The ethers v5 example imports the ethers 5 API.
       if (importer.startsWith(ethersV5Examples) && /^ethers(\/.*)?$/.test(source)) {

@@ -25,8 +25,8 @@ export const SUITES = [
   'bridge-ether',
   'staking',
   'staking-delegation',
-  // Last, so adding it leaves every earlier key's slot index (and the ERC-721
-  // id range derived from it) where it was.
+  // New suites are appended, so each earlier key keeps its slot index (and the
+  // ERC-721 id range derived from it).
   'plasma-erc20',
   // The programs in packages/maticjs/examples, run by test/examples-*.e2e.test.ts.
   'examples'

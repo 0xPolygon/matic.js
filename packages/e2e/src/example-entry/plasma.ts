@@ -8,7 +8,7 @@ import type { PlasmaClientConfig } from '@polygonlabs/maticjs/plasma';
 
 import { PlasmaClient as SdkPlasmaClient } from '@polygonlabs/maticjs/plasma';
 
-import { plasmaAddresses } from '../../test/cycle.ts';
+import { plasmaAddresses } from '../plasma-addresses.ts';
 import { getTestEnv } from '../test-env.ts';
 
 export * from '@polygonlabs/maticjs/plasma';
