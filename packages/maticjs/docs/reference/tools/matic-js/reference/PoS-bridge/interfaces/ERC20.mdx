@@ -74,7 +74,7 @@ Example, the whole of `examples/tx-options.ts`:
 
 ```ts examples/tx-options.ts
 // Sends a transaction with fee limits of your own, and reads at a chosen block.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends a transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -155,7 +155,7 @@ Example, the whole of `examples/erc20-deposit.ts`:
 
 ```ts examples/erc20-deposit.ts
 // Deposits an ERC-20 token from Ethereum to Polygon and waits for it to arrive.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -251,7 +251,7 @@ Example, the whole of `examples/erc20-withdraw.ts`:
 
 ```ts examples/erc20-withdraw.ts
 // Withdraws an ERC-20 token from Polygon to Ethereum, in one run.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -386,7 +386,7 @@ is your library's own, not an SDK error: with viem a
 
 ```ts examples/withdraw-complete.ts
 // Completes a withdrawal in a later run, from the saved hash of its burn.
-// Sends a transaction: it needs a funded wallet, so it is compiled and not run.
+// Sends a transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -746,7 +746,7 @@ Example, the whole of `examples/prepare-and-send.ts`:
 
 ```ts examples/prepare-and-send.ts
 // Advanced: builds the unsigned transactions of a deposit and sends them from your own wallet.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

@@ -1,6 +1,5 @@
 // Catches a failed withdrawal with ethers version 5 and branches on what went
-// wrong. Sends a transaction: it needs a funded wallet, so it is compiled and not
-// run.
+// wrong. Sends a transaction: it needs a funded wallet.
 // It shows the branches of one failed call, and it sends the exit each time it is run:
 // examples/send-safely.ts is the program that keeps a record of what it sent.
 import { errors, providers, Wallet } from 'ethers';

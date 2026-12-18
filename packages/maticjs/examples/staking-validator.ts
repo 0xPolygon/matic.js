@@ -1,5 +1,5 @@
 // Runs a validator: stakes, adds to the stake and tops up the Heimdall fee.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount, publicKeyToAddress } from 'viem/accounts';

@@ -1,5 +1,5 @@
 // Retries the delivery of a deposit that Polygon received and could not deliver.
-// Sends a transaction: it needs a funded wallet, so it is compiled and not run.
+// Sends a transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

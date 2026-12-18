@@ -3,7 +3,7 @@ import type { Hash, PublicClient } from 'viem';
 // Sends each transaction of a deposit once, however often the file is run: the full
 // pattern behind the Send safely page. What was sent is recorded in files, and a run
 // that finds a record looks the transaction up instead of sending it again.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import {
