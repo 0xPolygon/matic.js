@@ -35,9 +35,11 @@
  * run on the devnet without a change to any of them (see `src/run-example.ts`).
  * It applies only to files under that directory, and has three rules: the
  * client entries resolve to shims that add the devnet's addresses and chain
- * ids, `viem/chains` resolves to the devnet's chains, and a placeholder
- * literal becomes a read of a variable the test sets. Everything else an
- * example imports resolves as the tests' own imports do.
+ * ids, the ethers v5 example gets ethers 5, and a placeholder literal becomes
+ * a read of a variable the test sets. An example builds its viem clients for
+ * the real `mainnet` and `polygon` chains: the SDK signs for the chain ids it
+ * is given, so no rule is needed for them. Everything else an example imports
+ * resolves as the tests' own imports do.
  *
  * # Run order and timeouts
  *
@@ -177,12 +179,6 @@ function exampleRedirects(): Plugin {
     enforce: 'pre',
     resolveId(source, importer) {
       if (!importer?.startsWith(EXAMPLES_DIR)) return null;
-      // prepare-and-send.ts sends from its own wallet client, which must be built for the
-      // devnet's chain id; every other example builds its clients for the real chains, and
-      // the SDK's pinned chain ids are what makes that work.
-      if (source === 'viem/chains' && importer === `${EXAMPLES_DIR}prepare-and-send.ts`) {
-        return exampleEntry('chains');
-      }
       const shim = EXAMPLE_SHIMS[source];
       if (shim !== undefined) return shim;
       // Any other entry of the SDK is the built one, as the tests import it.
