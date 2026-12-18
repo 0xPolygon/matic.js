@@ -23,7 +23,8 @@
  * the writes land, keep advancing for {@link LIVENESS_WINDOW_MS}, and
  * heimdall must acknowledge a new checkpoint after them. A stalled devnet
  * fails the test with the stalled height or checkpoint count, never hangs.
- * This file runs last, so a halt cannot fail the files before it.
+ * This file runs before only `examples-staking.e2e.test.ts`, the other file that
+ * registers a node-less validator, so a halt cannot fail the files before it.
  *
  * GATED, never run: `updateSigner`, for the contract rule in
  * {@link GATED_REASON}. Calldata ground truth in

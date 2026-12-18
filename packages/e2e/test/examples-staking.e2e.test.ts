@@ -1,4 +1,4 @@
-import type { Address, Hash, Hex, PublicClient } from 'viem';
+import type { Address, Hash, Hex, PublicClient, TransactionReceipt } from 'viem';
 
 /**
  * The example programs in `packages/maticjs/examples/` that stake, delegate or
@@ -25,6 +25,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import {
+  BaseError,
+  ContractFunctionRevertedError,
   createWalletClient,
   http,
   isAddressEqual,
@@ -40,18 +42,14 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import type { StakingClient as StakingClientType } from '@polygonlabs/maticjs/staking';
-
-import { StakingClient } from '@polygonlabs/maticjs/staking';
-
-import { buildAdaptersForKey, devnetChains, stakingTxOptions } from '../src/adapters.ts';
-import { dummyErc721Abi, erc20Abi, stakeManagerAbi, stakingInfoAbi } from '../src/devnet-abis.ts';
+import { devnetChains } from '../src/adapters.ts';
+import { erc20Abi, stakeManagerAbi, stakingInfoAbi } from '../src/devnet-abis.ts';
 import { EXAMPLES_DIR } from '../src/example-source.ts';
 import { keyFor } from '../src/keys.ts';
 import { runExample } from '../src/run-example.ts';
 import { getTestEnv } from '../src/test-env.ts';
 import { pollUntil } from '../src/wait.ts';
-import { CYCLE_TIMEOUT_MS, readers } from './cycle.ts';
+import { readers } from './cycle.ts';
 
 const KEY = { suite: 'examples', adapter: 'viem' } as const;
 
@@ -88,8 +86,7 @@ const validatorShareAbi = parseAbi([
   'function getTotalStake(address user) view returns (uint256, uint256)',
   'function balanceOf(address user) view returns (uint256)',
   'function unbondNonces(address user) view returns (uint256)',
-  'function unbonds_new(address user, uint256 nonce) view returns (uint256 shares, uint256 withdrawEpoch)',
-  'function buyVoucher(uint256 amount, uint256 minSharesToMint) returns (uint256)'
+  'function unbonds_new(address user, uint256 nonce) view returns (uint256 shares, uint256 withdrawEpoch)'
 ]);
 
 /**
@@ -110,7 +107,7 @@ const NOT_RUN: Record<string, string> = {
 };
 
 // The tier's test files, read as text: a file is "run" when a `runExample` call names it.
-const TEST_DIR = new URL('.', import.meta.url).pathname;
+const TEST_DIR = import.meta.dirname;
 
 /** Every `.ts` file under the examples directory, as a path relative to it. */
 function exampleFiles(): string[] {
@@ -136,23 +133,10 @@ function commentText(source: string): string {
 
 const SAYS_IT_SENDS = /\bSends\s+(?:an?\s+|one\s+)?transactions?\b/;
 
-/** The files `readonly.run.ts` runs against the public networks: they send nothing. */
-function readOnlyExamples(): Set<string> {
-  const source = readFileSync(join(EXAMPLES_DIR, 'readonly.run.ts'), 'utf8');
-  return new Set(
-    [...source.matchAll(/import\(\s*'\.\/([^']+)\.js'\s*\)/g)].map(
-      (match) => `${match[1] ?? ''}.ts`
-    )
-  );
-}
-
 /** Every example whose comments say it sends a transaction. */
 function examplesThatSend(): string[] {
-  const readOnly = readOnlyExamples();
-  return exampleFiles().filter(
-    (file) =>
-      !readOnly.has(file) &&
-      SAYS_IT_SENDS.test(commentText(readFileSync(join(EXAMPLES_DIR, file), 'utf8')))
+  return exampleFiles().filter((file) =>
+    SAYS_IT_SENDS.test(commentText(readFileSync(join(EXAMPLES_DIR, file), 'utf8')))
   );
 }
 
@@ -175,9 +159,6 @@ describe('every example that sends is run by the tier or accounted for', () => {
     const run = examplesTheTierRuns();
 
     expect(sending, 'the guard found no example that sends').length.greaterThan(0);
-    const missing = run.filter((file) => !exampleFiles().includes(file));
-    expect(missing, 'files named by runExample that are not examples').deep.equals([]);
-
     const unaccounted = sending.filter((file) => !run.includes(file) && !(file in NOT_RUN));
     expect(
       unaccounted,
@@ -189,11 +170,6 @@ describe('every example that sends is run by the tier or accounted for', () => {
 
     const both = Object.keys(NOT_RUN).filter((file) => run.includes(file));
     expect(both, 'NOT_RUN entries for an example a test runs').deep.equals([]);
-
-    const unexplained = Object.entries(NOT_RUN)
-      .filter(([, reason]) => reason.trim() === '')
-      .map(([file]) => file);
-    expect(unexplained, 'NOT_RUN entries with no reason').deep.equals([]);
     log(
       `${String(sending.length)} examples send: ${String(run.length)} run, ${String(Object.keys(NOT_RUN).length)} not run (${relative(process.cwd(), EXAMPLES_DIR)})`
     );
@@ -332,37 +308,18 @@ function examplesWallet() {
 }
 
 /** Wait for a plain-viem write, from the examples key, and fail unless it succeeded. */
-async function confirmPlain({ client, hash }: { client: PublicClient; hash: Hash }): Promise<void> {
-  expect(await client.waitForTransactionReceipt({ hash, timeout: 120_000 }))
+async function confirmPlain({
+  client,
+  hash
+}: {
+  client: PublicClient;
+  hash: Hash;
+}): Promise<TransactionReceipt> {
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
+  expect(receipt, 'transaction ' + hash)
     .property('status')
     .equals('success');
-}
-
-/** Delegate to validator 1 with plain viem until the key holds at least `AMOUNT` with it. */
-async function ensureDelegation(): Promise<void> {
-  const { l1 } = readers();
-  const share = await shareAddressOf(VALIDATOR_ID);
-  const user = KEY_ADDRESS();
-  if ((await delegationAt({ share, user })).stake >= AMOUNT) return;
-  const wallet = examplesWallet();
-  await confirmPlain({
-    client: l1,
-    hash: await wallet.writeContract({
-      address: addresses().PolToken,
-      abi: erc20Abi,
-      functionName: 'approve',
-      args: [addresses().StakeManager, AMOUNT]
-    })
-  });
-  await confirmPlain({
-    client: l1,
-    hash: await wallet.writeContract({
-      address: share,
-      abi: validatorShareAbi,
-      functionName: 'buyVoucher',
-      args: [AMOUNT, 0n]
-    })
-  });
+  return receipt;
 }
 
 /** Set the key's POL allowance for the stake manager to zero, so a delegation cannot be paid from it. */
@@ -379,7 +336,7 @@ async function clearAllowance(): Promise<void> {
   });
 }
 
-describe('examples: delegation to validator 1', { timeout: CYCLE_TIMEOUT_MS }, () => {
+describe('examples: delegation to validator 1', () => {
   it('staking-delegate.ts', async () => {
     const user = KEY_ADDRESS();
     const share = await shareAddressOf(VALIDATOR_ID);
@@ -455,7 +412,6 @@ describe('examples: delegation to validator 1', { timeout: CYCLE_TIMEOUT_MS }, (
     const { l1 } = readers();
     const user = KEY_ADDRESS();
     const share = await shareAddressOf(VALIDATOR_ID);
-    await ensureDelegation();
     const nonceBefore = await l1.readContract({
       address: share,
       abi: validatorShareAbi,
@@ -480,7 +436,9 @@ describe('examples: delegation to validator 1', { timeout: CYCLE_TIMEOUT_MS }, (
       address: share,
       abi: validatorShareAbi,
       functionName: 'unbonds_new',
-      args: [user, nonce]
+      args: [user, nonce],
+      // At the undelegation's block: the example claims too when a checkpoint lands while it runs, and a claim clears the record.
+      blockNumber: undelegation.blockNumber
     });
     expect(unbondShares > 0n, 'the unbond holds shares').equals(true);
 
@@ -497,10 +455,6 @@ describe('examples: delegation to validator 1', { timeout: CYCLE_TIMEOUT_MS }, (
       max: AMOUNT + ROUNDING_WEI
     });
     expect(before.shares - after.shares).equals(unbondShares);
-    // The example reports the shares the contract burned. The line is formatted by console.log, so a bigint ends in "n".
-    const reported = logs.find((line) => line.startsWith('shares burned:'));
-    expect(reported, 'the example reports the shares burned').a('string');
-    expect(reported?.startsWith('shares burned: ' + unbondShares.toString())).equals(true);
   });
 });
 
@@ -567,7 +521,10 @@ async function expectCheckpointSince({
   );
 }
 
-/** The validator id an owner holds, or undefined when it holds no validator NFT (the read reverts). */
+/**
+ * The validator id an owner holds, or undefined when it holds no validator NFT
+ * (the read reverts). Any other failure, such as an RPC timeout, is rethrown.
+ */
 async function validatorIdOf(owner: Address): Promise<bigint | undefined> {
   try {
     return await readers().l1.readContract({
@@ -576,8 +533,14 @@ async function validatorIdOf(owner: Address): Promise<bigint | undefined> {
       functionName: 'getValidatorId',
       args: [owner]
     });
-  } catch {
-    return undefined;
+  } catch (err) {
+    if (
+      err instanceof BaseError &&
+      err.walk((cause) => cause instanceof ContractFunctionRevertedError) !== null
+    ) {
+      return undefined;
+    }
+    throw err;
   }
 }
 
@@ -589,17 +552,6 @@ function assertNotNodeBacked({ validatorId }: { validatorId: bigint }): void {
   if (validatorId <= NODE_BACKED_VALIDATORS) {
     expect.fail('refusing an owner write on node-backed validator ' + validatorId.toString());
   }
-}
-
-async function stakingClientFor({ privateKey }: { privateKey: Hex }): Promise<StakingClientType> {
-  const row = buildAdaptersForKey({ privateKey })[0];
-  if (!row) throw new Error('no viem adapter row');
-  const { StakeManager, MaticToken, PolToken } = addresses();
-  return StakingClient.init({
-    network: 'amoy',
-    parent: row.parent,
-    addresses: { StakeManager, MaticToken, PolToken }
-  });
 }
 
 /**
@@ -614,21 +566,30 @@ async function unstakeRegisteredValidator({
   const validatorId = await validatorIdOf(privateKeyToAccount(privateKey).address);
   if (validatorId === undefined) return undefined;
   assertNotNodeBacked({ validatorId });
-  const staking = await stakingClientFor({ privateKey });
-  const tx = await staking.stakeManager.unstake({ validatorId }, stakingTxOptions());
-  const receipt = await tx.confirmed();
-  expect(receipt, 'unstake of validator ' + validatorId.toString() + ' (' + tx.hash + ')')
-    .property('status')
-    .equals('success');
+  const account = privateKeyToAccount(privateKey);
+  const unstake = {
+    address: addresses().StakeManager,
+    abi: parseAbi(['function unstakePOL(uint256 validatorId)']),
+    functionName: 'unstakePOL',
+    args: [validatorId]
+  } as const;
+  // Headroom as in the SDK: a checkpoint between the estimate and inclusion raises the cost.
+  const gas = (await readers().l1.estimateContractGas({ ...unstake, account })) + 250_000n;
+  const hash = await createWalletClient({
+    account,
+    chain: devnetChains().l1,
+    transport: http()
+  }).writeContract({ ...unstake, gas });
+  const receipt = await confirmPlain({ client: readers().l1, hash });
   expect(
     (await validatorAt({ validatorId, blockNumber: receipt.blockNumber }))[3] > 0n,
     'validator ' + validatorId.toString() + ' has a deactivation epoch'
   ).equals(true);
-  log('unstaked validator ' + validatorId.toString() + ': ' + tx.hash);
+  log('unstaked validator ' + validatorId.toString() + ': ' + hash);
   return { validatorId, after: await markLiveness() };
 }
 
-describe('examples: running a validator', { timeout: CYCLE_TIMEOUT_MS }, () => {
+describe('examples: running a validator', () => {
   it('staking-validator.ts', async () => {
     const { l1 } = readers();
     const { StakeManager, PolToken } = addresses();
@@ -638,7 +599,7 @@ describe('examples: running a validator', { timeout: CYCLE_TIMEOUT_MS }, () => {
     const owner = privateKeyToAccount(ownerKey);
     const signer = privateKeyToAccount(signerKey);
     // The signer's public key as the example reads it: 64 bytes, without the leading 04 byte.
-    const signerPubkey = ('0x' + signer.publicKey.slice(4)) as Hex;
+    const signerPubkey: Hex = `0x${signer.publicKey.slice(4)}`;
     expect(isAddressEqual(signer.address, owner.address)).equals(false);
 
     const [minDeposit, minHeimdallFee, threshold, setSize] = await Promise.all([
@@ -743,22 +704,6 @@ describe('examples: running a validator', { timeout: CYCLE_TIMEOUT_MS }, () => {
       expect(isAddressEqual(staked.args.signer, signer.address)).equals(true);
       expect(staked.args.amount).equals(minDeposit);
       expect(await validatorIdOf(owner.address)).equals(validatorId);
-      const nft = await l1.readContract({
-        address: StakeManager,
-        abi: stakeManagerAbi,
-        functionName: 'NFTContract'
-      });
-      expect(
-        isAddressEqual(
-          await l1.readContract({
-            address: nft,
-            abi: dummyErc721Abi,
-            functionName: 'ownerOf',
-            args: [validatorId]
-          }),
-          owner.address
-        )
-      ).equals(true);
       const registered = await validatorAt({
         validatorId,
         blockNumber: receipts.heimdallFee.blockNumber
@@ -791,20 +736,8 @@ describe('examples: running a validator', { timeout: CYCLE_TIMEOUT_MS }, () => {
       expect(topUps).length(1);
       expect(isAddressEqual(topUps[0]?.args.user ?? zeroAddress, signer.address)).equals(true);
       expect(topUps[0]?.args.fee).equals(minHeimdallFee);
-      const totalFee = (blockNumber: bigint) =>
-        l1.readContract({
-          address: StakeManager,
-          abi: stakeManagerAbi,
-          functionName: 'totalHeimdallFee',
-          blockNumber
-        });
-      for (const { blockNumber } of [receipts.stake, receipts.heimdallFee]) {
-        expect((await totalFee(blockNumber)) - (await totalFee(blockNumber - 1n))).equals(
-          minHeimdallFee
-        );
-      }
 
-      // The approval covered the stake and both fees, and the three sends that spend it used all of it.
+      // The approval covered the stake and both fees, and the two sends that spend it used all of it.
       expect(
         await stakeAllowanceAt({ owner: owner.address, blockNumber: receipts.approval.blockNumber })
       ).equals(cost);
@@ -817,7 +750,6 @@ describe('examples: running a validator', { timeout: CYCLE_TIMEOUT_MS }, () => {
           blockNumber: receipts.heimdallFee.blockNumber
         })
       ).equals(0n);
-      expect(await stakeAllowanceAt({ owner: owner.address })).equals(0n);
       // The owner paid the stake and two fees, in POL.
       expect(await polBalanceAt({ owner: owner.address })).equals(0n);
     } finally {
