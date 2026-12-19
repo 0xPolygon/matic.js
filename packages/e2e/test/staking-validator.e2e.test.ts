@@ -920,8 +920,17 @@ describe.skipIf(!validatorOwner)(
             `${validator.label}: the SDK limit from the stale estimate ` +
               `(${sdkLimitFromStaleEstimate.toString()}) is below the raced gas used (${gasUsed.toString()})`
           ).equals(true);
+          if (gasUsed <= racedEstimate) {
+            expect.fail(
+              `${validator.label}: unstake after the epoch moved used ${gasUsed.toString()} gas, ` +
+                `no more than its estimate in epoch ${previous.epoch.toString()} ` +
+                `(${racedEstimate.toString()})`
+            );
+          }
         }
-        previous = { blockNumber, epoch };
+        // The next row's stale estimate runs on this block's end state, so it must wait for the
+        // epoch after that state's, which is past the unstake's own when a checkpoint lands in its block.
+        previous = { blockNumber, epoch: epochAfter };
       }
       await expectDevnetLive({ label: 'unstake', before });
     });
