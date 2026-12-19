@@ -872,12 +872,17 @@ describe.skipIf(!validatorOwner)(
           `${validator.label}: unstake gas limit ${gasLimit.toString()} is below the SDK's ` +
             `estimate x 1.15 + ${SDK_UNSTAKE_GAS_HEADROOM.toString()} (minus tolerance): ${expectedMinLimit.toString()}`
         ).equals(true);
-        const epoch = await readers().l1.readContract({
-          address: getTestEnv().E2E_ADDRESSES_JSON.addresses.StakeManager,
-          abi: stakeManagerAbi,
-          functionName: 'currentEpoch',
-          blockNumber
-        });
+        // A checkpoint can land in the unstake's own block after it, so the epoch the unstake saw
+        // lies between the epoch before that block and the epoch after it.
+        const epochAt = (block: bigint) =>
+          readers().l1.readContract({
+            address: getTestEnv().E2E_ADDRESSES_JSON.addresses.StakeManager,
+            abi: stakeManagerAbi,
+            functionName: 'currentEpoch',
+            blockNumber: block
+          });
+        const epochBefore = await epochAt(blockNumber - 1n);
+        const epochAfter = await epochAt(blockNumber);
         const inits = parseEventLogs({
           abi: stakingInfoAbi,
           eventName: 'UnstakeInit',
@@ -885,9 +890,15 @@ describe.skipIf(!validatorOwner)(
           logs: await receiptLogs(hash)
         });
         expect(inits).length(1);
+        const deactivationEpoch =
+          inits[0]?.args.deactivationEpoch ?? expect.fail(`${validator.label}: no deactivationEpoch`);
         // The notice period is one epoch.
-        expect(inits[0]?.args.deactivationEpoch).equals(epoch + 1n);
-        expect((await validatorAt({ validatorId, blockNumber }))[3]).equals(epoch + 1n);
+        const epoch = deactivationEpoch - 1n;
+        expect(
+          epoch >= epochBefore && epoch <= epochAfter,
+          `${validator.label}: the unstake's epoch ${epoch.toString()} is outside [${epochBefore.toString()}, ${epochAfter.toString()}]`
+        ).equals(true);
+        expect((await validatorAt({ validatorId, blockNumber }))[3]).equals(deactivationEpoch);
 
         if (racedEstimate !== undefined && previous) {
           const sdkLimitFromStaleEstimate = sdkGasLimit({

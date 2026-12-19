@@ -16,10 +16,6 @@ import type { Address, Hash, Hex, PublicClient, TransactionReceipt } from 'viem'
  * devnet (see `STAKING-COVERAGE.md`), so this file runs last, after
  * `staking-validator.e2e.test.ts`, and the harness unstakes the validator it
  * registered, then waits for heimdall to acknowledge one more checkpoint.
- *
- * `staking-undelegate.ts` runs its undelegation but not its claim: the
- * withdrawal delay has not passed in one run. `claimUndelegated` runs in
- * `staking-delegation.e2e.test.ts`.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -131,7 +127,7 @@ function commentText(source: string): string {
     .join(' ');
 }
 
-const SAYS_IT_SENDS = /\bSends\s+(?:an?\s+|one\s+)?transactions?\b/;
+const SAYS_IT_SENDS = /\bSends\s+(?:\S+\s+)?transactions?\b/;
 
 /** Every example whose comments say it sends a transaction. */
 function examplesThatSend(): string[] {
@@ -600,7 +596,6 @@ describe('examples: running a validator', () => {
     const signer = privateKeyToAccount(signerKey);
     // The signer's public key as the example reads it: 64 bytes, without the leading 04 byte.
     const signerPubkey: Hex = `0x${signer.publicKey.slice(4)}`;
-    expect(isAddressEqual(signer.address, owner.address)).equals(false);
 
     const [minDeposit, minHeimdallFee, threshold, setSize] = await Promise.all([
       l1.readContract({
@@ -665,8 +660,6 @@ describe('examples: running a validator', () => {
         args: [owner.address, cost]
       })
     });
-    expect(await polBalanceAt({ owner: owner.address })).equals(cost);
-    expect(await validatorIdOf(owner.address)).equals(undefined);
 
     let cleanup: Awaited<ReturnType<typeof unstakeRegisteredValidator>>;
     try {

@@ -23,13 +23,25 @@ export function placeholderEnvName(text: string): string {
     .replace(/^_+|_+$/g, '')}`;
 }
 
+/**
+ * A string as a JavaScript string literal that is also safe to embed in generated code:
+ * JSON.stringify leaves `<`, `>`, `/` and the line and paragraph separators unescaped,
+ * so those five characters become their \u escapes.
+ */
+function quote(value: string): string {
+  return JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 const PLACEHOLDER = /(['"])0x<([^<>'"\n]+)>\1/g;
 
 /** Replace every `'0x<text>'` literal with a read of its variable that throws when unset. */
 export function fillPlaceholders(code: string): string {
   const filled = code.replace(PLACEHOLDER, (_literal, _quote: string, text: string) => {
-    const name = JSON.stringify(placeholderEnvName(text));
-    const message = JSON.stringify(`no devnet value for placeholder "${text}"`);
+    const name = quote(placeholderEnvName(text));
+    const message = quote(`no devnet value for placeholder "${text}"`);
     return `(process.env[${name}] || (() => { throw new Error(${message}); })())`;
   });
   // A placeholder in another literal form (a template, a split string) would reach the SDK as a literal.
