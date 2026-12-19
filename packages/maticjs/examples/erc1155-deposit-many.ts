@@ -1,5 +1,5 @@
 // Advanced: deposits several ERC-1155 token ids from Ethereum to Polygon in one transaction.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

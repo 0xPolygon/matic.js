@@ -87,12 +87,13 @@ jobs:
         run: bash .github/scripts/e2e-setup.sh
 
       # Below the job's 85 minutes, so a hung suite still leaves time to dump
-      # the devnet's logs. The two-validator devnet runs the suite about ten
-      # minutes slower than one validator did; 55 keeps headroom over that, and
-      # the liveness watch still fails a stalled devnet within minutes.
+      # the devnet's logs. On a fresh devnet this step takes about 42 minutes
+      # after a devnet bring-up of about 9.5 minutes; 65 leaves room for one
+      # hung row, which costs up to 15 minutes (CYCLE_TIMEOUT_MS), and the
+      # liveness watch still fails a stalled devnet within minutes.
       # --down tears down the devnet this job booted.
       - name: Run e2e suite
-        timeout-minutes: 55
+        timeout-minutes: 65
         run: pnpm run e2e -- --down
 
       # A step timeout counts as failure(); cancelled() covers a run

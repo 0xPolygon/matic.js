@@ -23,7 +23,8 @@
  * the writes land, keep advancing for {@link LIVENESS_WINDOW_MS}, and
  * heimdall must acknowledge a new checkpoint after them. A stalled devnet
  * fails the test with the stalled height or checkpoint count, never hangs.
- * This file runs last, so a halt cannot fail the files before it.
+ * This file runs before only `examples-staking.e2e.test.ts`, the other file that
+ * registers a node-less validator, so a halt cannot fail the files before it.
  *
  * GATED, never run: `updateSigner`, for the contract rule in
  * {@link GATED_REASON}. Calldata ground truth in
@@ -871,12 +872,17 @@ describe.skipIf(!validatorOwner)(
           `${validator.label}: unstake gas limit ${gasLimit.toString()} is below the SDK's ` +
             `estimate x 1.15 + ${SDK_UNSTAKE_GAS_HEADROOM.toString()} (minus tolerance): ${expectedMinLimit.toString()}`
         ).equals(true);
-        const epoch = await readers().l1.readContract({
-          address: getTestEnv().E2E_ADDRESSES_JSON.addresses.StakeManager,
-          abi: stakeManagerAbi,
-          functionName: 'currentEpoch',
-          blockNumber
-        });
+        // A checkpoint can land in the unstake's own block after it, so the epoch the unstake saw
+        // lies between the epoch before that block and the epoch after it.
+        const epochAt = (block: bigint) =>
+          readers().l1.readContract({
+            address: getTestEnv().E2E_ADDRESSES_JSON.addresses.StakeManager,
+            abi: stakeManagerAbi,
+            functionName: 'currentEpoch',
+            blockNumber: block
+          });
+        const epochBefore = await epochAt(blockNumber - 1n);
+        const epochAfter = await epochAt(blockNumber);
         const inits = parseEventLogs({
           abi: stakingInfoAbi,
           eventName: 'UnstakeInit',
@@ -884,9 +890,15 @@ describe.skipIf(!validatorOwner)(
           logs: await receiptLogs(hash)
         });
         expect(inits).length(1);
+        const deactivationEpoch =
+          inits[0]?.args.deactivationEpoch ?? expect.fail(`${validator.label}: no deactivationEpoch`);
         // The notice period is one epoch.
-        expect(inits[0]?.args.deactivationEpoch).equals(epoch + 1n);
-        expect((await validatorAt({ validatorId, blockNumber }))[3]).equals(epoch + 1n);
+        const epoch = deactivationEpoch - 1n;
+        expect(
+          epoch >= epochBefore && epoch <= epochAfter,
+          `${validator.label}: the unstake's epoch ${epoch.toString()} is outside [${epochBefore.toString()}, ${epochAfter.toString()}]`
+        ).equals(true);
+        expect((await validatorAt({ validatorId, blockNumber }))[3]).equals(deactivationEpoch);
 
         if (racedEstimate !== undefined && previous) {
           const sdkLimitFromStaleEstimate = sdkGasLimit({
@@ -916,7 +928,9 @@ describe.skipIf(!validatorOwner)(
             );
           }
         }
-        previous = { blockNumber, epoch };
+        // The next row's stale estimate runs on this block's end state, so it must wait for the
+        // epoch after that state's, which is past the unstake's own when a checkpoint lands in its block.
+        previous = { blockNumber, epoch: epochAfter };
       }
       await expectDevnetLive({ label: 'unstake', before });
     });

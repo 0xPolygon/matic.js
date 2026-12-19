@@ -1,6 +1,6 @@
 // Builds a withdrawal proof and submits it to the bridge contract directly.
 // Advanced: completeWithdraw on a token handle does both steps for you. Sends a
-// transaction: it needs a funded wallet, so it is compiled and not run.
+// transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

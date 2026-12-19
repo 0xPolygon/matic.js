@@ -1,7 +1,8 @@
 // Runs the examples that only read, against the RPC endpoints in ETHEREUM_RPC_URL
 // and POLYGON_RPC_URL. No example listed here creates a wallet or sends a
-// transaction. Every other example sends a transaction or needs a transaction hash
-// of your own, and is compiled only.
+// transaction. The examples that send one run against a local devnet in packages/e2e;
+// the few that tier cannot run are listed in NOT_RUN in
+// packages/e2e/test/examples-staking.e2e.test.ts and compiled only.
 import { describe, expect, it } from 'vitest';
 
 describe('read-only examples', { timeout: 120_000 }, () => {
