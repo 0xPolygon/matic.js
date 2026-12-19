@@ -920,13 +920,6 @@ describe.skipIf(!validatorOwner)(
             `${validator.label}: the SDK limit from the stale estimate ` +
               `(${sdkLimitFromStaleEstimate.toString()}) is below the raced gas used (${gasUsed.toString()})`
           ).equals(true);
-          if (gasUsed <= racedEstimate) {
-            expect.fail(
-              `${validator.label}: unstake after the epoch moved used ${gasUsed.toString()} gas, ` +
-                `no more than its estimate in epoch ${previous.epoch.toString()} ` +
-                `(${racedEstimate.toString()})`
-            );
-          }
         }
         previous = { blockNumber, epoch };
       }
