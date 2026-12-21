@@ -73,8 +73,8 @@ depositing. On a Polygon handle you must pass `options.spenderAddress`.
 Example, the whole of `examples/tx-options.ts`:
 
 ```ts examples/tx-options.ts
-// Sends a transaction with a fee limit and a gas limit of your own, and reads at a chosen block.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends a transaction with fee limits of your own, and reads at a chosen block.
+// Sends a transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -103,10 +103,11 @@ const token = pos.parent.erc20('0x<address of the token on Ethereum>');
 
 // The last argument of a method that sends is its TxOptions. Leave out what you do not
 // need: the SDK estimates the gas limit and the viem client sets the fees and the nonce.
+// A fixed gasLimit must cover the operation's real cost, which changes with network upgrades,
+// so this call leaves it to the SDK's estimate.
 const approval = await token.approve(1_000_000n, {
   maxFeePerGas: 60n * 10n ** 9n, // wei per gas: 60 gwei
-  maxPriorityFeePerGas: 2n * 10n ** 9n, // 2 gwei
-  gasLimit: 120_000n
+  maxPriorityFeePerGas: 2n * 10n ** 9n // 2 gwei
 });
 console.log('approval sent:', approval.hash);
 await approval.confirmed();
@@ -154,7 +155,7 @@ Example, the whole of `examples/erc20-deposit.ts`:
 
 ```ts examples/erc20-deposit.ts
 // Deposits an ERC-20 token from Ethereum to Polygon and waits for it to arrive.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -250,7 +251,7 @@ Example, the whole of `examples/erc20-withdraw.ts`:
 
 ```ts examples/erc20-withdraw.ts
 // Withdraws an ERC-20 token from Polygon to Ethereum, in one run.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -385,7 +386,7 @@ is your library's own, not an SDK error: with viem a
 
 ```ts examples/withdraw-complete.ts
 // Completes a withdrawal in a later run, from the saved hash of its burn.
-// Sends a transaction: it needs a funded wallet, so it is compiled and not run.
+// Sends a transaction: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -745,7 +746,7 @@ Example, the whole of `examples/prepare-and-send.ts`:
 
 ```ts examples/prepare-and-send.ts
 // Advanced: builds the unsigned transactions of a deposit and sends them from your own wallet.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

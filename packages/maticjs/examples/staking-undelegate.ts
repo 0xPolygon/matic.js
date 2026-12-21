@@ -1,5 +1,5 @@
 // Undelegates from a validator, then claims the tokens once the withdrawal delay has passed.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

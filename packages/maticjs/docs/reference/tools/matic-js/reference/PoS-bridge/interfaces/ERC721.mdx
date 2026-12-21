@@ -13,7 +13,7 @@ then `deposit` on the Ethereum handle. Example, the whole of `examples/erc721-de
 
 ```ts examples/erc721-deposit.ts
 // Deposits one NFT (ERC-721) from Ethereum to Polygon.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';

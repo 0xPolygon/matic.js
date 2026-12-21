@@ -12,15 +12,20 @@ page holds hand-copied code and every block a reader copies is a program that co
 
 - It is complete on its own: its imports, the creation of the client and of every value
   it uses. It imports nothing from another example.
-- Its first comment says what it does and whether it sends a transaction.
+- Its first comment says what it does and whether it sends a transaction. A file that sends one says
+  so in the words "Sends a transaction" or "Sends transactions", which the e2e tier's guard
+  looks for to find the examples it must run.
 - It has no `#region` markers: a page always shows the whole file.
 
 ## Checks
 
 - `pnpm run typecheck:examples` compiles every file here against the package source. A
   type error fails the build.
-- `pnpm run examples:run` runs the read-only ones (`readonly.run.ts` lists them) against
+- `pnpm run examples:run` runs the ones `readonly.run.ts` lists, which only read, against
   the RPC endpoints in `ETHEREUM_RPC_URL` and `POLYGON_RPC_URL`. It sends no transaction.
-  The others need a funded wallet or a transaction hash of your own and are compiled only.
+  The examples that send run against a local devnet in `packages/e2e`; the few that tier
+  cannot run are listed, with the reason, in `NOT_RUN` in
+  `packages/e2e/test/examples-staking.e2e.test.ts` and are compiled only. The rest, which only
+  create a client or show an advanced set-up, are compiled only.
 - The documentation build compiles every code block of every built page again, one block
   at a time, exactly as the page shows it.

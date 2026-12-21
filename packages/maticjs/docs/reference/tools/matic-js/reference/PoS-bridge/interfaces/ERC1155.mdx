@@ -13,7 +13,7 @@ then `deposit` on the Ethereum handle. Example, the whole of `examples/erc1155-d
 
 ```ts examples/erc1155-deposit.ts
 // Deposits ERC-1155 tokens from Ethereum to Polygon.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -292,7 +292,7 @@ Example, the whole of `examples/erc1155-transfer.ts`:
 
 ```ts examples/erc1155-transfer.ts
 // Transfers ERC-1155 tokens to another address on Polygon.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -397,7 +397,7 @@ Example, the whole of `examples/erc1155-deposit-many.ts`:
 
 ```ts examples/erc1155-deposit-many.ts
 // Advanced: deposits several ERC-1155 token ids from Ethereum to Polygon in one transaction.
-// Sends transactions: it needs a funded wallet, so it is compiled and not run.
+// Sends transactions: it needs a funded wallet.
 // It sends each time it is run: examples/send-safely.ts is the version that keeps a record.
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
