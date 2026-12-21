@@ -1,5 +1,11 @@
 # @polygonlabs/maticjs-e2e
 
+## 0.0.4
+
+### Patch Changes
+
+- [#526](https://github.com/0xPolygon/matic.js/pull/526) [`9344a6d`](https://github.com/0xPolygon/matic.js/commit/9344a6d6060a2bb1a8ea298d3f23dd26a99948fe) Thanks [@MaximusHaximus](https://github.com/MaximusHaximus)! - Runs the example programs that send transactions against the local devnet, unchanged, and checks each one's effect on chain. A guard test fails when an example that sends is neither run nor listed with the reason it cannot run.
+
 ## 0.0.3
 
 ### Patch Changes
