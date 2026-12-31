@@ -219,6 +219,7 @@ export function isIndexAddress(value: unknown): value is `0x${string}` {
 export function trustedPredicates(addresses: NetworkAddresses): readonly string[] {
   return [
     addresses.ERC20Predicate,
+    addresses.USDCBridgePredicate,
     addresses.ERC721Predicate,
     addresses.ERC1155Predicate,
     addresses.EtherPredicate,
@@ -344,6 +345,8 @@ function parseNestedIndex(obj: Record<string, unknown>): NetworkAddresses {
   };
   const gasSwapper = optionalAddress(pos.GasSwapper);
   if (gasSwapper !== undefined) out.GasSwapper = gasSwapper;
+  const usdcBridge = optionalAddress(pos.USDCBridgePredicateProxy);
+  if (usdcBridge !== undefined) out.USDCBridgePredicate = usdcBridge;
   const mintable1155 = optionalAddress(pos.MintableERC1155PredicateProxy);
   if (mintable1155 !== undefined) out.MintableERC1155Predicate = mintable1155;
   const mintable20 = optionalAddress(pos.MintableERC20PredicateProxy);
@@ -379,6 +382,8 @@ function parseFlatIndex(obj: Record<string, unknown>): NetworkAddresses {
   };
   const gasSwapper = optionalAddress(obj.GasSwapper);
   if (gasSwapper !== undefined) out.GasSwapper = gasSwapper;
+  const usdcBridge = optionalAddress(obj.USDCBridgePredicate);
+  if (usdcBridge !== undefined) out.USDCBridgePredicate = usdcBridge;
   const mintable1155 = optionalAddress(obj.MintableERC1155Predicate);
   if (mintable1155 !== undefined) out.MintableERC1155Predicate = mintable1155;
   const mintable20 = optionalAddress(obj.MintableERC20Predicate);

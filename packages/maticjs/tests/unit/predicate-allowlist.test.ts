@@ -23,6 +23,7 @@ const TOKEN = '0x3333333333333333333333333333333333333333';
 const ATTACKER = '0x9999999999999999999999999999999999999999';
 const ERC20_PREDICATE = '0x2222222222222222222222222222222222222223';
 const MINTABLE_ERC20_PREDICATE = '0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa';
+const USDC_BRIDGE_PREDICATE = '0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb';
 const TYPE = `0x${'01'.padStart(64, '0')}`;
 const GAS = { gasLimit: 100_000n };
 
@@ -33,7 +34,8 @@ const ADDRESSES: NetworkAddresses = {
   ERC1155Predicate: '0x4444444444444444444444444444444444444444',
   EtherPredicate: '0x5555555555555555555555555555555555555555',
   RootChain: '0x6666666666666666666666666666666666666666',
-  MintableERC20Predicate: MINTABLE_ERC20_PREDICATE
+  MintableERC20Predicate: MINTABLE_ERC20_PREDICATE,
+  USDCBridgePredicate: USDC_BRIDGE_PREDICATE
 };
 
 class RpcAdapter implements Adapter {
@@ -85,12 +87,12 @@ const settle = (p: Promise<unknown>): Promise<unknown> =>
     (e: unknown) => e
   );
 
-const init = (parent: RpcAdapter): Promise<POSClient> =>
+const init = (parent: RpcAdapter, addresses: NetworkAddresses = ADDRESSES): Promise<POSClient> =>
   POSClient.init({
     network: 'amoy',
     parent,
     child: new RpcAdapter(ATTACKER),
-    addresses: ADDRESSES
+    addresses
   });
 
 describe('approval spender allow-list', () => {
@@ -134,6 +136,20 @@ describe('approval spender allow-list', () => {
     const pos = await init(rpc);
     await pos.parent.erc20(TOKEN).approveMax(GAS);
     expect(rpc.writes).length(1);
+  });
+
+  it('accepts the dedicated USDC proxy only when the index publishes it', async () => {
+    const rpc = new RpcAdapter(USDC_BRIDGE_PREDICATE);
+    const pos = await init(rpc);
+    await pos.parent.erc20(TOKEN).approveMax(GAS);
+    expect(rpc.writes).length(1);
+
+    const { USDCBridgePredicate: _omitted, ...withoutUSDC } = ADDRESSES;
+    const untrusted = new RpcAdapter(USDC_BRIDGE_PREDICATE);
+    const oldIndex = await init(untrusted, withoutUSDC);
+    const err = await settle(oldIndex.parent.erc20(TOKEN).approveMax(GAS));
+    expect(UntrustedPredicateError.find(err)).not.equals(null);
+    expect(untrusted.writes).length(0);
   });
 
   it('compares addresses case-insensitively', async () => {
