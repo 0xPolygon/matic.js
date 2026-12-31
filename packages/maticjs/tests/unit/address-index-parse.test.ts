@@ -72,6 +72,17 @@ describe('parseAddressIndex — nested CDN shape (meta snapshot fixtures)', () =
     }
   });
 
+  it('accepts the optional USDC proxy from the nested index and trusts only that proxy', async () => {
+    const info = structuredClone(mainnetInfo);
+    const pos = info.Main.POSContracts;
+    pos.USDCBridgePredicateProxy = '0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb';
+    pos.USDCBridgePredicate = '0xCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCc';
+    const out = await parseVia(info);
+    expect(out).property('USDCBridgePredicate').equals(pos.USDCBridgePredicateProxy);
+    expect(trustedPredicates(out as never)).to.include(pos.USDCBridgePredicateProxy);
+    expect(trustedPredicates(out as never)).not.to.include(pos.USDCBridgePredicate);
+  });
+
   it('the trusted spender set is every predicate proxy the index publishes, and nothing else', async () => {
     const out = await parseVia(mainnetInfo);
     const pos = mainnetInfo.Main.POSContracts;
@@ -146,6 +157,7 @@ describe('parseAddressIndex — nested CDN shape (meta snapshot fixtures)', () =
     const flat = {
       RootChainManager: '0x1111111111111111111111111111111111111111',
       ERC20Predicate: '0x2222222222222222222222222222222222222222',
+      USDCBridgePredicate: '0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb',
       ERC721Predicate: '0x3333333333333333333333333333333333333333',
       ERC1155Predicate: '0x4444444444444444444444444444444444444444',
       EtherPredicate: '0x5555555555555555555555555555555555555555',

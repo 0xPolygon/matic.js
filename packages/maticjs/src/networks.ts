@@ -54,6 +54,8 @@ export interface NetworkAddresses {
   RootChainManager: `0x${string}`;
   /** The ERC-20 predicate on Ethereum: the spender you approve before an ERC-20 deposit. */
   ERC20Predicate: `0x${string}`;
+  /** The dedicated USDC predicate proxy, once the PoS USDC reserve cutover is active. */
+  USDCBridgePredicate?: `0x${string}`;
   /** The ERC-721 predicate on Ethereum: the contract you approve to move tokens for an ERC-721 deposit. */
   ERC721Predicate: `0x${string}`;
   /** The ERC-1155 predicate on Ethereum: the contract you approve to move tokens for an ERC-1155 deposit. */
